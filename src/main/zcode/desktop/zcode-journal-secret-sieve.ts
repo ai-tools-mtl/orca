@@ -2,6 +2,7 @@
 // transcribed verbatim from the phase-2 evidence sweep
 // (.planning/phases/02-linux-verification-and-probe-matrix/probes/cleanup-secrets.mjs:40-58).
 // Matched values are rewritten in place; no matched value is ever logged.
+import { readRecord } from '../structured/catalog/zcode-model-catalog-rows'
 import type { ProviderTimelineEvent } from '../../native-chat/agent-session-timeline/provider-timeline-event'
 import type { ZcodeStructuredLane } from '../structured/timeline/zcode-structured-lane'
 
@@ -36,6 +37,25 @@ function redactString(value: string): string {
   return redacted
 }
 
+function redactInto(node: unknown): void {
+  const record = readRecord(node)
+  if (record) {
+    for (const key of Object.keys(record)) {
+      redactEntry(record[key], (redacted) => {
+        record[key] = redacted
+      })
+    }
+    return
+  }
+  if (Array.isArray(node)) {
+    for (let index = 0; index < node.length; index += 1) {
+      redactEntry(node[index], (redacted) => {
+        node[index] = redacted
+      })
+    }
+  }
+}
+
 function redactEntry(value: unknown, write: (redacted: string) => void): void {
   if (typeof value === 'string') {
     const redacted = redactString(value)
@@ -44,26 +64,7 @@ function redactEntry(value: unknown, write: (redacted: string) => void): void {
     }
     return
   }
-  if (value !== null && typeof value === 'object') {
-    redactInto(value)
-  }
-}
-
-function redactInto(node: object): void {
-  if (Array.isArray(node)) {
-    for (let index = 0; index < node.length; index += 1) {
-      redactEntry(node[index], (redacted) => {
-        node[index] = redacted
-      })
-    }
-    return
-  }
-  const record = node as Record<string, unknown>
-  for (const key of Object.keys(record)) {
-    redactEntry(record[key], (redacted) => {
-      record[key] = redacted
-    })
-  }
+  redactInto(value)
 }
 
 export function redactZcodeJournalSecrets<T extends ProviderTimelineEvent>(
