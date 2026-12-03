@@ -48,11 +48,21 @@ export async function openZcodeSession(
     session.accountPushed = firstPush.pushed
     // A refused push's declared ids are not selectable on this runtime; only a landed push menus them.
     session.declareModels(firstPush.pushed ? firstPush.declaredModels : [])
+    // The refusal rides the session as a coded reason; its status row publishes once the lane
+    // exists (the lane's deps need the provider session id). Reason names only — no credential
+    // material may ride the capture, the log or the row.
     if (firstPush.refusedStandaloneAccount) {
+      session.pendingPushRefusal = { reason: 'standalone-account', at: session.deps.now() }
       session.deps.logger?.warn('zcode CLI refused the account push; its models stay unavailable', {
         scope: 'zcode-account-push',
         sessionId
       })
+    } else if (firstPush.refusedUnsupported) {
+      session.pendingPushRefusal = { reason: 'push-unsupported', at: session.deps.now() }
+    } else if (!firstPush.pushed && table !== null && session.deps.credentials !== null) {
+      // The module's transient arm (a real push attempt failed without a coded refusal), not its
+      // quiet no-op for a missing builtin table or an account-less chat.
+      session.pendingPushRefusal = { reason: 'push-failed', at: session.deps.now() }
     }
     throwIfAborted()
   }
@@ -131,6 +141,20 @@ export async function openZcodeSession(
       )
   })
   installZcodeJournalSecretSieve(session.lane)
+  // The lane's construction is the first publishable moment (its deps required the provider
+  // session id), so a captured push refusal leaves here as exactly one coded status row.
+  const lane = session.lane
+  const pushRefusal = session.pendingPushRefusal
+  if (lane && pushRefusal) {
+    lane.apply([
+      {
+        type: 'item.open',
+        item: `${providerSessionId}:push-refusal:${pushRefusal.at}`,
+        body: { kind: 'status', text: pushRefusalSentence(pushRefusal.reason) }
+      }
+    ])
+    session.pendingPushRefusal = null
+  }
   // Couple journal backpressure to the provider reader: when the durable queue saturates it
   // pauses zcode's frames at the source instead of letting the lane's backlog grow unbounded.
   session.readingUnbind =
@@ -253,4 +277,18 @@ function readRecord(value: unknown): Record<string, unknown> | null {
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/** The one user-facing sentence per refusal reason; reason names only, never credential material. */
+function pushRefusalSentence(
+  reason: 'standalone-account' | 'push-unsupported' | 'push-failed'
+): string {
+  switch (reason) {
+    case 'standalone-account':
+      return 'The plan models could not be attached: the ZCode runtime manages its own account.'
+    case 'push-unsupported':
+      return 'The plan models could not be attached: this ZCode runtime has no account-push method.'
+    case 'push-failed':
+      return 'The plan models could not be attached: the account push failed transiently.'
+  }
 }
