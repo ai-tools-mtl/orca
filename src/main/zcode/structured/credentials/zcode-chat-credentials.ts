@@ -3,6 +3,10 @@ import {
   readZcodeV2PlanCredential,
   localZcodeCredentialHost
 } from '../../zcode-v2-plan-credentials'
+import {
+  resolveZcodeDesktopLogin,
+  type ZcodeDesktopLoginRecognition
+} from '../../desktop/zcode-desktop-entitlement'
 import type { ZcodePlanSite } from '../../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 
 // Headless zcode app-servers have no account models until their host pushes an entitled account
@@ -55,6 +59,22 @@ export async function resolveZcodeChatCredentials(
     return { site, apiKey, providerId: zcodePlanProviderId(site) }
   }
   return null
+}
+
+// The builtin coding-plan rule's mode: the connection kind a Desktop selection must equal for
+// the coding-plan path (zcode-acp familysel.go:79-91 semantics, ported in
+// zcode-desktop-entitlement.ts — zcode-acp is Apache-2.0; attribution per the port rule).
+const ZCODE_DESKTOP_CODING_PLAN_MODE = 'individual-coding-plan'
+
+/** The Desktop login recognized behind the same null-tolerant interface — Phase 7's exchange
+ *  seam, never a credential source in this phase (the stored plan key stays first). */
+export async function recognizeZcodeDesktopLogin(
+  source: ZcodeChatAccountSource = {}
+): Promise<ZcodeDesktopLoginRecognition> {
+  return resolveZcodeDesktopLogin({
+    site: source.site ?? 'bigmodel',
+    mode: ZCODE_DESKTOP_CODING_PLAN_MODE
+  })
 }
 
 async function readZcodePlanApiKeyOrNull(): Promise<string | null> {
