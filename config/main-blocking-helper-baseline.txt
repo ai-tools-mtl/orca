@@ -1434,6 +1434,7 @@
 1 src/main/zcode/desktop/zcode-desktop-credential-store.ts # one-shot Desktop-login chain store read per recognition (chat start); the sync bounded reader is plan 06-01's recorded exception (zcode-v2-plan-credentials.ts precedent, D-11 verbatim copy)
 4 src/main/zcode/desktop/zcode-desktop-entitlement.ts # one-shot Desktop-login chain gate per recognition (chat start); setting.json/store reads via the same sync bounded reader, plan 06-01's recorded exception
 7 src/main/zcode/desktop/zcode-desktop-keyring-key.ts # one-shot Desktop-login chain keyring read per recognition (chat start); realpathSync is the keyring account digest, plan 06-01's recorded exception
+2 src/main/zcode/desktop/zcode-credential-cipher-ask.ts # one-shot keyring-key load per mid-turn cipher ask through the 06-01 reader (realpathSync account digest — plan 06-01's recorded exception, D-11 verbatim reuse)
 7 src/main/zcode/hook-service.ts # zcode-app-cli setting.json is read on the same one-shot startup, toggle and uninstall paths as config.json
 1 src/main/zcode/structured/catalog/zcode-at-rest-commands.ts # one-shot at-rest catalog launch probe
 4 src/main/zcode/structured/catalog/zcode-model-catalog-probe.ts # one-shot model catalog probe: launch, table and executable-missing reads
@@ -1447,6 +1448,7 @@
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-session-acquisition.ts # one-shot session acquisition probe
 2 src/main/zcode/structured/session-lifecycle/zcode-structured-session-fork.ts # one-shot fork/rewind backend probes
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-session-open.ts # one-shot table read on session open
+1 src/main/zcode/structured/session-lifecycle/zcode-structured-session-server-request.ts # the cipher arm answers a mid-turn ask via the 06-01 keyring reader (one-shot per ask — plan 06-05's arm rides plan 06-01's recorded realpathSync exception)
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-session.ts # one-shot session open probe
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-start.ts # one-shot table read on session start
 1 src/main/zcode/structured/zcode-runtime-metadata.ts # one-shot command capability read
