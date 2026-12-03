@@ -29,7 +29,7 @@ export function ZcodeCliSetupSection(): React.JSX.Element {
   const title = t('auto.components.settings.ZcodeCliSetupSection.title', 'Use GLM with ZCode')
   const description = t(
     'auto.components.settings.ZcodeCliSetupSection.description',
-    'Sign in to ZCode to use GLM. The quota key only tracks usage.'
+    "Sign in to use GLM as a coding agent: sign in to ZCode here (browser sign-in or the Desktop app's login), or paste a GLM Coding Plan API key below. Coming from the omp agent card? The zcode card does not use omp credentials — create or copy a plan API key in the z.ai console's API Keys page and paste it, or sign in to ZCode and Orca reads that sign-in."
   )
 
   return (
@@ -44,7 +44,7 @@ export function ZcodeCliSetupSection(): React.JSX.Element {
       <p className="text-xs text-muted-foreground">
         {t(
           'auto.components.settings.ZcodeCliSetupSection.help',
-          'Sign in through your browser or ZCode’s masked API key prompt. Run /model in ZCode to choose a GLM model.'
+          "Choose browser sign-in for your plan site, or use ZCode's masked API-key setup. After signing in, start ZCode and use /model to choose a GLM model. If you previously used the omp card, enter the same plan site's API key here — omp credentials do not carry over."
         )}
       </p>
       <div className="flex flex-wrap gap-2">
