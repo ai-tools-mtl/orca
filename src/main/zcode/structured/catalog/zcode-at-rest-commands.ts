@@ -68,6 +68,8 @@ async function scanZcodeAtRest(
       commandSettings: deps.resolveCommandSettings?.()
     })
     if (signal.aborted) {
+      // Aborted before any spawn: the resolved mount-at-launch still needs its release.
+      await launch.release?.().catch(() => undefined)
       return { commands: undefined, fromAgent: false }
     }
     // Asks can land before the awaited spawn resolves, while `connection` is still unset;
@@ -87,7 +89,11 @@ async function scanZcodeAtRest(
         onServerRequest: (request) =>
           connection ? answerProbeAsk(connection, request) : asksBeforeSpawn.push(request)
       }
-    )
+    ).catch(async (error: unknown) => {
+      // A spawn that never produced a child still owns the mount-at-launch it resolved.
+      await launch.release?.().catch(() => undefined)
+      throw error
+    })
     connection = handle
     for (const request of asksBeforeSpawn.splice(0)) {
       answerProbeAsk(connection, request)
@@ -95,6 +101,7 @@ async function scanZcodeAtRest(
     if (signal.aborted) {
       // The abort landed while the spawn was pending; close before any request goes out.
       await connection.close().catch(() => undefined)
+      await launch.release?.().catch(() => undefined)
       return { commands: undefined, fromAgent: false }
     }
     // A retired scan closes the child, so its request settles at once and the probe permit
@@ -134,6 +141,7 @@ async function scanZcodeAtRest(
     } finally {
       signal.removeEventListener('abort', abortClose)
       await connection.close().catch(() => undefined)
+      await launch.release?.().catch(() => undefined)
     }
   } finally {
     release()

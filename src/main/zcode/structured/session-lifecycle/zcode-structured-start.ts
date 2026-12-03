@@ -63,7 +63,13 @@ export async function startZcodeStructuredSession(input: {
   if (!sink) {
     throw new AgentSessionPreSpawnError(new Error('zcode chats need a journal sink'))
   }
-  const child = await spawnWiredChild(input, logger, input.launch, chatCredentials)
+  const child = await spawnWiredChild(input, logger, input.launch, chatCredentials).catch(
+    async (error: unknown) => {
+      // A spawn that never produced a child still owns the mount-at-launch it resolved.
+      await input.launch.release?.().catch(() => undefined)
+      throw error
+    }
+  )
   // Whether this runtime accepts the host's account push decides its model inventory, so probe
   // it here while the start can still switch to the desktop runtime.
   const table = readZcodeBuiltinTable(
@@ -191,6 +197,9 @@ async function spawnWiredChild(
       onExit: (error) => {
         const session = child?.session
         session?.markEnded(deps.now?.() ?? Date.now())
+        // The launch teardown's finally for a mount-at-launch: the mount lives as long as the
+        // child, requested close and unexpected exit alike (the release itself is idempotent).
+        void launch.release?.().catch(() => undefined)
         // A child that died on its own before open answers for the start with its verdict.
         if (!session?.closeRequested) {
           input.recordStartFailure(zcodeStartFailure(error))

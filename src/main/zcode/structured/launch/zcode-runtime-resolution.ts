@@ -1,14 +1,34 @@
 import { close as closeFd, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { dirname, join, delimiter, resolve as resolvePath } from 'node:path'
 import { runProcess } from '@orca/process-host'
+import { mountZcodeDesktopAppImage } from '../../desktop/zcode-desktop-appimage-mount'
+import { discoverZcodeDesktopInstall } from '../../desktop/zcode-desktop-discovery'
 
 // zcode's own app-server is the only official chat transport, but which binary to run matters:
 // desktop-bundle runtimes accept the host's account-config push (their models light up), while
 // npm-wrapper runtimes manage "standalone" accounts and refuse it. The bundle is therefore the
 // primary launch; the resolved CLI only serves where no bundle is installed.
 
-/** Desktop bundle runtime paths, searched in order (the desktop app spawns the same file). */
+export type ZcodeBundledLaunch = {
+  command: string
+  prefixArgs: string[]
+  args: string[]
+  env: Record<string, string>
+  /**
+   * Releases a packed-AppImage mount-at-launch (its mount lives as long as the child); absent
+   * for installed trees. Idempotent — invoke once in the launch teardown's finally. Resolves
+   * true when the mountpoint's absence was verified.
+   */
+  release?: () => Promise<boolean>
+}
+
+/**
+ * The five historical fixed runtime paths, kept as the final fallback stages of the resolution:
+ * discovery supersedes them, and a machine matched by the old code still resolves identically
+ * (the first existing candidate here is exactly what the pre-discovery code found).
+ */
 function bundledRuntimeCandidates(): string[] {
   const home = homedir()
   // The desktop bundles the runtime under its Resources tree; Linux packages share /opt and /usr.
@@ -35,6 +55,129 @@ function bundledRuntimeCandidates(): string[] {
 
 export function findBundledZcodeRuntime(): string | null {
   return bundledRuntimeCandidates().find((candidate) => existsSync(candidate)) ?? null
+}
+
+/**
+ * The chat's primary launch when a desktop install is found: staged discovery runs first and the
+ * winner's bundle is the launched runtime (SC1 — the CLI only serves where no install exists).
+ *
+ * Per-OS route truth, each route labelled with its evidence (planner decision on research open
+ * question Q5):
+ * - Linux: bundled launches — packed mounts AND installed trees — use Route A
+ *   (`ELECTRON_RUN_AS_NODE=1` on the bundle's own Electron binary); the route is
+ *   verified live by phase-2 Probe 0 on the mounted 4.0.0 bundle (both routes
+ *   booted, Route A won), adopted for installed trees per A4.
+ * - macOS: the system-Node preference stands (the bundle's TUI import is the recorded macOS
+ *   concern; the existing resolveSystemNode posture is kept).
+ * - Windows: the Electron binary launches with the run-as-node variable per the zcode-acp argv
+ *   shape (`[Binary, Entrypoint, "app-server", "--stdio"]`).
+ * No version-string branching (evidence rule C2). A packed-AppImage winner mounts read-only at
+ * launch and releases through `release` — mount-at-launch only; the mount-loss watcher is
+ * deferred (planner decision on research open question Q4).
+ */
+export async function zcodeBundledLaunch(
+  pathEnv: string | null | undefined
+): Promise<ZcodeBundledLaunch | null> {
+  const discovery = await discoverZcodeDesktopInstall()
+  for (const stage of discovery.stages) {
+    const candidate = stage.candidate
+    if (!candidate) {
+      continue
+    }
+    const launch =
+      candidate.kind === 'appimage'
+        ? await mountedAppImageLaunch(candidate.appImagePath)
+        : platform() === 'darwin'
+          ? await systemNodeLaunch(candidate.runtimePath, pathEnv)
+          : routeALaunch(candidate.binaryPath, candidate.runtimePath)
+    if (launch) {
+      return withVersionEnv(launch)
+    }
+  }
+  const legacyRuntimePath = findBundledZcodeRuntime()
+  const legacy = legacyRuntimePath ? await legacyTreeLaunch(legacyRuntimePath, pathEnv) : null
+  return legacy ? withVersionEnv(legacy) : null
+}
+
+// A packed install mounts read-only at launch; released in the launch teardown's finally.
+async function mountedAppImageLaunch(appImagePath: string): Promise<ZcodeBundledLaunch | null> {
+  if (platform() !== 'linux') {
+    return null
+  }
+  const mounted = await mountZcodeDesktopAppImage(appImagePath)
+  if ('failure' in mounted) {
+    return null
+  }
+  const binaryPath = join(mounted.mountPoint, 'zcode')
+  const runtimePath = join(mounted.mountPoint, 'resources', 'glm', 'zcode.cjs')
+  // An unvalidated mount unmounts at once — a lookalike tree is not an install (T-06-05).
+  if (!(await regularFileExists(binaryPath)) || !(await regularFileExists(runtimePath))) {
+    await mounted.unmount()
+    return null
+  }
+  return routeALaunch(binaryPath, runtimePath, mounted.unmount)
+}
+
+// The fixed paths never validated the binary; without it the old system-Node shape stands.
+async function legacyTreeLaunch(
+  runtimePath: string,
+  pathEnv: string | null | undefined
+): Promise<ZcodeBundledLaunch | null> {
+  if (platform() === 'darwin') {
+    return systemNodeLaunch(runtimePath, pathEnv)
+  }
+  const binaryPath = join(
+    dirname(dirname(runtimePath)),
+    platform() === 'win32' ? 'ZCode.exe' : 'zcode'
+  )
+  if (await regularFileExists(binaryPath)) {
+    return routeALaunch(binaryPath, runtimePath)
+  }
+  return systemNodeLaunch(runtimePath, pathEnv)
+}
+
+// Route A: the bundle's own Electron binary runs as Node; the command is SC1's log line.
+function routeALaunch(
+  binaryPath: string,
+  runtimePath: string,
+  release?: () => Promise<boolean>
+): ZcodeBundledLaunch {
+  console.info(`[zcode] resolved bundled runtime binary: ${binaryPath}`)
+  return {
+    command: binaryPath,
+    prefixArgs: [],
+    args: [runtimePath],
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+    ...(release ? { release } : {})
+  }
+}
+
+// The gateway's User-Agent version rides whichever runtime won — one read from the bundle's
+// own metadata (the plist / readAsarPackageVersion header technique, unchanged).
+function withVersionEnv(launch: ZcodeBundledLaunch): ZcodeBundledLaunch {
+  const version = readBundledZcodeAppVersion(launch.args[0] ?? '')
+  return { ...launch, env: { ...launch.env, ...(version ? { ZCODE_APP_VERSION: version } : {}) } }
+}
+
+async function systemNodeLaunch(
+  runtimePath: string,
+  pathEnv: string | null | undefined
+): Promise<ZcodeBundledLaunch | null> {
+  const node = await resolveSystemNode(pathEnv)
+  if (!node) {
+    return null
+  }
+  return {
+    command: node,
+    prefixArgs: [],
+    args: [runtimePath],
+    env: {}
+  }
+}
+
+async function regularFileExists(path: string): Promise<boolean> {
+  const info = await stat(path).catch(() => null)
+  return info?.isFile() ?? false
 }
 
 /**
@@ -175,38 +318,6 @@ function runtimeEntryPath(command: string): string | null {
     return null
   }
   return resolved
-}
-
-/**
- * The chat's primary launch when the desktop bundle is installed: its runtime under Orca's own
- * Node (Electron as Node). The desktop build accepts the host's account push, so plan models
- * light up; npm-wrapper CLIs manage standalone accounts, refuse the push, and answer with
- * wrapper-specific protocol dialects, so they only serve as the fallback when no bundle exists.
- */
-export async function zcodeBundledLaunch(pathEnv: string | null | undefined): Promise<{
-  command: string
-  prefixArgs: string[]
-  args: string[]
-  env: Record<string, string>
-} | null> {
-  const runtimePath = findBundledZcodeRuntime()
-  if (!runtimePath) {
-    return null
-  }
-  const version = readBundledZcodeAppVersion(runtimePath)
-  // The bundle's runtime needs a real Node (>= 22, with node:sqlite); Electron-as-Node cannot
-  // resolve its @zcode/tui import and exits at boot. Report no bundled launch rather than start
-  // one that cannot boot; the caller falls back to the resolved CLI.
-  const node = await resolveSystemNode(pathEnv)
-  if (!node) {
-    return null
-  }
-  return {
-    command: node,
-    prefixArgs: [],
-    args: [runtimePath],
-    env: version ? { ZCODE_APP_VERSION: version } : {}
-  }
 }
 
 /** The newest-shaped Node a chat backend can run under, exactly as the wrapper resolves its own. */

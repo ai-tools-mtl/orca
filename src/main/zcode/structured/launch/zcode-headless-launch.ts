@@ -21,6 +21,8 @@ export type ZcodeHeadlessLaunch = {
   command: string
   args: string[]
   env: Record<string, string>
+  /** A packed-AppImage mount-at-launch's release; consumers invoke it in their teardown finally. */
+  release?: () => Promise<boolean>
 }
 
 export async function zcodeHeadlessLaunch(
@@ -66,6 +68,7 @@ export async function zcodeHeadlessLaunch(
       ...configuredArgs,
       ...ZCODE_APP_SERVER_ARGS
     ],
-    env: { ...env, ...bundled?.env, ...providerEnv }
+    env: { ...env, ...bundled?.env, ...providerEnv },
+    ...(bundled?.release ? { release: bundled.release } : {})
   }
 }
