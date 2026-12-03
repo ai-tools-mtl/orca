@@ -1431,11 +1431,14 @@
 1 src/main/wsl/orcad/wsl-orcad-liveness-wiring.ts
 1 src/main/wsl/orcad/wsl-orcad-pairing-repair.ts
 1 src/main/zcode/app-server/zcode-app-server-connection.ts # one-shot spawn-absence probe on the app-server spawn
+1 src/main/zcode/desktop/zcode-desktop-credential-store.ts # one-shot Desktop-login chain store read per recognition (chat start); the sync bounded reader is plan 06-01's recorded exception (zcode-v2-plan-credentials.ts precedent, D-11 verbatim copy)
+4 src/main/zcode/desktop/zcode-desktop-entitlement.ts # one-shot Desktop-login chain gate per recognition (chat start); setting.json/store reads via the same sync bounded reader, plan 06-01's recorded exception
+7 src/main/zcode/desktop/zcode-desktop-keyring-key.ts # one-shot Desktop-login chain keyring read per recognition (chat start); realpathSync is the keyring account digest, plan 06-01's recorded exception
 7 src/main/zcode/hook-service.ts # zcode-app-cli setting.json is read on the same one-shot startup, toggle and uninstall paths as config.json
 1 src/main/zcode/structured/catalog/zcode-at-rest-commands.ts # one-shot at-rest catalog launch probe
 4 src/main/zcode/structured/catalog/zcode-model-catalog-probe.ts # one-shot model catalog probe: launch, table and executable-missing reads
 4 src/main/zcode/structured/conversation/zcode-conversation-copy.ts # one-shot fork backend launch, table and credential reads
-1 src/main/zcode/structured/credentials/zcode-chat-credentials.ts # one-shot v2 plan credential read per chat start
+2 src/main/zcode/structured/credentials/zcode-chat-credentials.ts # one-shot v2 plan credential read per chat start; + the Desktop-login recognition composition (same one-shot read chain, plan 06-01)
 4 src/main/zcode/structured/launch/zcode-headless-launch.ts # one-shot headless launch: bundled version, runtime and provider table probes
 10 src/main/zcode/structured/launch/zcode-runtime-resolution.ts # one-shot runtime resolution: bundled discovery, ASAR version and provider table probes
 4 src/main/zcode/structured/launch/zcode-structured-launch-resolution.ts # same one-shot launch resolution probes as zcode-headless-launch
