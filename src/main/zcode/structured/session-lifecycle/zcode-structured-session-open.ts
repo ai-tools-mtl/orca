@@ -2,6 +2,7 @@ import type { StructuredAgentSessionProviderOpenResult } from '../../../native-c
 import { providerTimelineSink } from '../../../native-chat/agent-session-timeline/provider-timeline-plan'
 import { readZcodeLevelChoices } from '../catalog/zcode-model-catalog-rows'
 import { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
+import { installZcodeJournalSecretSieve } from '../../desktop/zcode-journal-secret-sieve'
 import {
   pushZcodeAccountConfig,
   readZcodeBuiltinTable
@@ -129,6 +130,7 @@ export async function openZcodeSession(
         `Orca stopped ZCode after its chat journal refused a write (${reason})`
       )
   })
+  installZcodeJournalSecretSieve(session.lane)
   // Couple journal backpressure to the provider reader: when the durable queue saturates it
   // pauses zcode's frames at the source instead of letting the lane's backlog grow unbounded.
   session.readingUnbind =
