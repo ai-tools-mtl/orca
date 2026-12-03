@@ -29,6 +29,11 @@ export class ZcodeStructuredSession {
   accountPushed = false
   /** The model ids the account push declared; the backend lists only the live selection. */
   declaredModels: readonly { providerId: string; modelId: string }[] = []
+  /** A refused account push awaiting its one status row; cleared when the lane publishes it. */
+  pendingPushRefusal: {
+    reason: 'standalone-account' | 'push-unsupported' | 'push-failed'
+    at: number
+  } | null = null
   /** The turn id and routed model of the last seen headers ask, for one notice per real switch. */
   private readonly headersAsks = new ZcodeRuntimeHeadersAsks()
   private readonly capabilities = createZcodeAppServerCapabilityCache()
