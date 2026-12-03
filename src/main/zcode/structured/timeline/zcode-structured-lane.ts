@@ -10,6 +10,7 @@ import {
   type StructuredAgentSessionLogger
 } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
 import { ZcodeTimelineTranslator } from './zcode-timeline-translator'
+import { redactZcodeJournalSecrets } from '../../desktop/zcode-journal-secret-sieve'
 
 const BACKPRESSURE_RETRY_MS = 250
 
@@ -39,6 +40,7 @@ export class ZcodeStructuredLane {
   private readonly backlog: ProviderTimelineEvent[] = []
   private readonly turnWatchers = new Set<() => void>()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private sieved = false
   private failed = false
   private ended = false
   private disposed = false
@@ -71,11 +73,16 @@ export class ZcodeStructuredLane {
     this.assembler.forgetCommand(turnId)
   }
 
+  /** Armed once at the lane's construction site: journal rows carry no credential, token or key (SC5). */
+  installJournalSecretSieve(): void {
+    this.sieved = true
+  }
+
   apply(events: readonly ProviderTimelineEvent[]): void {
     if (this.failed || this.disposed) {
       return
     }
-    this.backlog.push(...events)
+    this.backlog.push(...(this.sieved ? redactZcodeJournalSecrets(events) : events))
     this.drain()
   }
 
