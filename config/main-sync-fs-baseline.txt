@@ -509,6 +509,7 @@
 4 src/main/wsl/host-lifecycle/wsl-host-e2e-fake-connector.ts
 1 src/main/wsl/host-lifecycle/wsl-host-early-wake.ts
 1 src/main/wsl/host-lifecycle/wsl-orphan-holder-release.ts
+1 src/main/zcode/desktop/zcode-desktop-keyring-key.ts # one-shot Desktop-login chain keyring read per recognition (chat start); realpathSync is the keyring account digest (plan 06-01 recorded exception: copied verbatim from the zcode-v2-plan-credentials.ts sync-read precedent)
 1 src/main/zcode/hook-config-json.ts
 3 src/main/zcode/structured/credentials/zcode-account-config-push.ts # one-shot account push table read
 7 src/main/zcode/structured/launch/zcode-runtime-resolution.ts # one-shot runtime resolution: bundled discovery, ASAR version and provider table probes
