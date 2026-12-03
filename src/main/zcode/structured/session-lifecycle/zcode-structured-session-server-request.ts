@@ -1,6 +1,10 @@
 // What one chat's session answers to the zcode app-server's own requests, from its launch until it closes.
 import type { ZcodeRuntimeHeadersAsks } from './zcode-runtime-headers-ask'
 import type { ZcodeStructuredSession } from './zcode-structured-session'
+import {
+  ZCODE_CREDENTIAL_CIPHER_ASK_DEGRADED,
+  answerZcodeCredentialCipherAsk
+} from '../../desktop/zcode-credential-cipher-ask'
 import { zcodeReadOnlyAnswer } from '../prompts/zcode-structured-read-only'
 
 /** Routes one server→client request and answers bookkeeping asks directly. */
@@ -35,6 +39,16 @@ export function answerZcodeServerRequest(
   }
   if (method === 'interaction/requestOfficialMcpAuthHeaders') {
     connection.respondWithError(id, -32000, 'official MCP auth is unavailable in Orca chats')
+    return
+  }
+  if (method === 'interaction/requestCredentialCipher') {
+    // A bookkeeping ask like requestRuntimePreferences — on a 3.18+ runtime it fires mid-turn,
+    // and an unanswered ask stalls the turn. The key load is async, so the answer lands in a
+    // deferred promise; a coded decline rides the reply union (never respondWithError here) and
+    // the ask is answered even on an unexpected fault.
+    void answerZcodeCredentialCipherAsk(params)
+      .then((answer) => connection.respond(id, answer))
+      .catch(() => connection.respond(id, ZCODE_CREDENTIAL_CIPHER_ASK_DEGRADED))
     return
   }
   // A read-only session asks nobody: nobody watches it to answer, and it may do nothing that needs asking.
