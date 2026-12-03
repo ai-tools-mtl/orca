@@ -44,7 +44,7 @@ export type ZcodeModelCatalogProbeDeps = {
 async function zcodeCatalogLaunch(
   environment: NodeJS.ProcessEnv,
   deps: ZcodeModelCatalogProbeDeps
-): Promise<{ command: string; args: string[]; env: Record<string, string> }> {
+): ReturnType<typeof zcodeHeadlessLaunch> {
   return zcodeHeadlessLaunch(environment, {
     ...(deps.resolveCommandSettings ? { commandSettings: deps.resolveCommandSettings() } : {}),
     ...(deps.resolveLaunchArgs ? { launchArgs: await deps.resolveLaunchArgs() } : {})
@@ -104,7 +104,11 @@ export function createZcodeModelCatalogProbe(
           {
             onServerRequest: (request) => (answer ? answer(request) : earlyAsks.push(request))
           }
-        )
+        ).catch(async (error: unknown) => {
+          // A spawn that never produced a child still owns the mount-at-launch it resolved.
+          await launch.release?.().catch(() => undefined)
+          throw error
+        })
         try {
           const chatCredentials = await deps.resolveChatCredentials()
           answer = (request) => answerProbeAsk(connection, request, chatCredentials)
@@ -227,6 +231,7 @@ export function createZcodeModelCatalogProbe(
           throw error
         } finally {
           await connection.close().catch(() => false)
+          await launch.release?.().catch(() => undefined)
         }
       }
     }

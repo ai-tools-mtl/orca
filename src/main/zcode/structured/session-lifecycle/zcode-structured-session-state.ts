@@ -45,6 +45,8 @@ export type ZcodeStructuredLaunch = {
   forkedFromKey?: string
   /** Provider tables and app-version env the spawn must carry (agent env additions). */
   providerEnv: Record<string, string>
+  /** A packed-AppImage mount-at-launch's release; the launch teardown's finally calls it once. */
+  release?: () => Promise<boolean>
   /** A bot's standing instructions for this chat, written where ZCode reads them before it opens;
    *  null for any other chat. */
   instructions: string | null
