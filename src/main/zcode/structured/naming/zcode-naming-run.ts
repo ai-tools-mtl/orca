@@ -139,7 +139,11 @@ export class ZcodeNamingRuns {
           }
         }
       }
-    )
+    ).catch(async (error: unknown) => {
+      // A spawn that never produced a child still owns the mount-at-launch it resolved.
+      await launch.release?.().catch(() => undefined)
+      throw error
+    })
     connection = handle
     for (const request of asksBeforeSpawn.splice(0)) {
       this.answerAsk(connection, request, chatCredentials)
@@ -204,6 +208,7 @@ export class ZcodeNamingRuns {
       return outcome === 'completed' && reply.trim().length > 0 ? reply : null
     } finally {
       await connection.close().catch(() => undefined)
+      await launch.release?.().catch(() => undefined)
     }
   }
 

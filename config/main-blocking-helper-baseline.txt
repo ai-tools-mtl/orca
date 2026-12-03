@@ -1440,7 +1440,7 @@
 4 src/main/zcode/structured/conversation/zcode-conversation-copy.ts # one-shot fork backend launch, table and credential reads
 2 src/main/zcode/structured/credentials/zcode-chat-credentials.ts # one-shot v2 plan credential read per chat start; + the Desktop-login recognition composition (same one-shot read chain, plan 06-01)
 4 src/main/zcode/structured/launch/zcode-headless-launch.ts # one-shot headless launch: bundled version, runtime and provider table probes
-10 src/main/zcode/structured/launch/zcode-runtime-resolution.ts # one-shot runtime resolution: bundled discovery, ASAR version and provider table probes
+12 src/main/zcode/structured/launch/zcode-runtime-resolution.ts # one-shot runtime resolution: bundled discovery, ASAR version and provider table probes; +2 for plan 06-02's launch integration — withVersionEnv re-reads the bundle's own version per winning launch (the pre-existing readAsarPackageVersion sync header technique, kept untouched by the plan) and the discovery winner's mount/unmount fs is async (plan 06-02 recorded exception, one-shot per chat start)
 4 src/main/zcode/structured/launch/zcode-structured-launch-resolution.ts # same one-shot launch resolution probes as zcode-headless-launch
 2 src/main/zcode/structured/naming/zcode-naming-run.ts # one-shot naming run launch and table read
 1 src/main/zcode/structured/session-lifecycle/zcode-runtime-registration.ts # the registration's adapter factory calls zcodeStructuredLaunchPart, a one-shot launch probe

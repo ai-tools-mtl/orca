@@ -68,7 +68,11 @@ async function withZcodeHeadlessConnection<T>(input: {
       envToDelete: zcodeDesktopEnvKeys(input.environment, launch.env)
     },
     { onServerRequest: (ask) => (answer ? answer(ask) : earlyAsks.push(ask)) }
-  )
+  ).catch(async (error: unknown) => {
+    // A spawn that never produced a child still owns the mount-at-launch it resolved.
+    await launch.release?.().catch(() => undefined)
+    throw error
+  })
   answer = (ask) => answerHeadlessAsk(connection, ask, input.credentials)
   for (const ask of earlyAsks.splice(0)) {
     answer(ask)
@@ -96,6 +100,7 @@ async function withZcodeHeadlessConnection<T>(input: {
     })
   } finally {
     await connection.close().catch(() => undefined)
+    await launch.release?.().catch(() => undefined)
   }
 }
 

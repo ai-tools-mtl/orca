@@ -176,6 +176,8 @@ export function zcodeStructuredLaunchPart(
         ...(head && pendingAgentSessionRewindFork(record.rewind, head.handle.nativeId)
           ? { forkedFromKey: agentSessionProviderHandleKey(head.handle) }
           : {}),
+        // A packed-AppImage mount-at-launch releases with the child (the teardown's finally).
+        ...(bundled?.release ? { release: bundled.release } : {}),
         providerEnv,
         instructions,
         mcpServers: zcodeBotMcpServers(tools),
