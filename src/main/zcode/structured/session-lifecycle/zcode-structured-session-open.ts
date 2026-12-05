@@ -39,6 +39,12 @@ export async function openZcodeSession(
   const table = readZcodeBuiltinTable(
     session.deps.launch.providerEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
   )
+  // The Desktop-login exchange's coded refusal joins the same pending capture (credentials
+  // resolved null through the outcome form): one say-so row publishes once the lane exists,
+  // reason names only — no credential material rides the capture, the log or the row.
+  if (session.deps.credentials === null && session.deps.exchangeRefusal) {
+    session.pendingPushRefusal = { reason: session.deps.exchangeRefusal, at: session.deps.now() }
+  }
   if (!session.accountPushed) {
     const firstPush = await pushZcodeAccountConfig(
       session.connection,
@@ -281,7 +287,12 @@ function readString(value: unknown): string | null {
 
 /** The one user-facing sentence per refusal reason; reason names only, never credential material. */
 function pushRefusalSentence(
-  reason: 'standalone-account' | 'push-unsupported' | 'push-failed'
+  reason:
+    | 'standalone-account'
+    | 'push-unsupported'
+    | 'push-failed'
+    | 'exchange-key-missing'
+    | 'exchange-failed'
 ): string {
   switch (reason) {
     case 'standalone-account':
@@ -290,5 +301,9 @@ function pushRefusalSentence(
       return 'The plan models could not be attached: this ZCode runtime has no account-push method.'
     case 'push-failed':
       return 'The plan models could not be attached: the account push failed transiently.'
+    case 'exchange-key-missing':
+      return 'The plan models could not be attached: the ZCode Desktop login found no zcode-api-key on the account — create the key once in the z.ai console; the stored plan key path is unchanged.'
+    case 'exchange-failed':
+      return 'The plan models could not be attached: the ZCode Desktop login key exchange did not succeed this time; the stored plan key path applies.'
   }
 }
