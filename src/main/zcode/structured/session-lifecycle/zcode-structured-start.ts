@@ -237,7 +237,8 @@ async function spawnWiredChild(
       credentials: chatOutcome.credentials,
       exchangeRefusal: chatOutcome.exchangeRefusal,
       forceClose: input.forceClose,
-      onSettled: input.onSettled
+      onSettled: input.onSettled,
+      onChildWorkEvidence: deps.onChildWorkEvidence
     },
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
     events as StructuredAgentSessionEventSink

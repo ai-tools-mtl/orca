@@ -11,6 +11,10 @@ import type { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
 import { ZcodeStructuredOptions } from '../options/zcode-structured-options'
 import { ZcodeStructuredPrompts } from '../prompts/zcode-structured-prompts'
 import { ZcodeStructuredTurns } from '../turns/zcode-structured-turns'
+import {
+  createZcodeSubagentRoster,
+  type ZcodeSubagentRoster
+} from '../subagents/zcode-subagent-roster'
 import { openZcodeSession } from './zcode-structured-session-open'
 import { answerZcodeServerRequest } from './zcode-structured-session-server-request'
 import { ZcodeRuntimeHeadersAsks } from './zcode-runtime-headers-ask'
@@ -23,6 +27,7 @@ export class ZcodeStructuredSession {
   readonly options = new ZcodeStructuredOptions()
   readonly prompts: ZcodeStructuredPrompts
   readonly turns: ZcodeStructuredTurns
+  readonly subagents: ZcodeSubagentRoster
   lane: ZcodeStructuredLane | null = null
   providerSessionId: string | null = null
   /** The account push ran with credentials during acquire; open skips repeating it. */
@@ -62,7 +67,7 @@ export class ZcodeStructuredSession {
   constructor(
     readonly connection: ZcodeAppServerConnection,
     readonly deps: ZcodeStructuredSessionDeps,
-    private readonly sink: StructuredAgentSessionEventSink
+    readonly sink: StructuredAgentSessionEventSink
   ) {
     this.acquisitionGeneration = deps.generation
     this.prompts = new ZcodeStructuredPrompts({
@@ -77,6 +82,18 @@ export class ZcodeStructuredSession {
       agentName: 'ZCode',
       now: deps.now,
       settle: (settlement) => deps.onSettled(settlement)
+    })
+    // The roster read is feature-detected through this session's own capability cache; evidence
+    // publishes with the session's sink as producer, so rows land in this chat's journal.
+    this.subagents = createZcodeSubagentRoster({
+      connection: () => connection,
+      providerSessionId: () => this.providerSessionId,
+      capabilities: () => this.capabilities,
+      now: deps.now,
+      requestTimeoutMs: deps.requestTimeoutMs,
+      log: deps.logger,
+      publish: (evidence) =>
+        deps.onChildWorkEvidence?.(deps.acquire.identity.sessionId, evidence, this.sink)
     })
   }
 
@@ -172,10 +189,6 @@ export class ZcodeStructuredSession {
   /** The open handshake lives in zcode-structured-session-open.ts. */
   open(signal: AbortSignal): Promise<StructuredAgentSessionProviderOpenResult> {
     return openZcodeSession(this, signal)
-  }
-
-  sinkForOpen(): StructuredAgentSessionEventSink {
-    return this.sink
   }
 
   adoptSnapshotContextWindow(window: number): void {
@@ -328,6 +341,8 @@ export class ZcodeStructuredSession {
     this.exitObservedAt = observedAt
     this.turns.end('zcode app-server exited')
     this.prompts.clear()
+    // The session-ended evidence settles live rows before the lane goes (D-02's ordering).
+    this.subagents.publishSessionEnded()
     this.lane?.dispose()
   }
 
