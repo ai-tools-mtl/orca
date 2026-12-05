@@ -20,7 +20,7 @@ import {
 export function createZcodeAdapter(
   context: StructuredAgentAdapterContext
 ): StructuredAgentRuntimeAdapter {
-  const { deps } = context
+  const { deps, host } = context
   return new ZcodeStructuredSessionAdapter({
     resolveCommandSettings: deps.resolveAgentCommandSettings,
     // Disposable fork/rewind backends need the same per-agent overlay a live chat launch gets.
@@ -65,6 +65,8 @@ export function createZcodeAdapter(
         context.deliverLifecycle(event)
       }
     },
+    onChildWorkEvidence: (sessionId, evidence, producer) =>
+      host()?.publishChildWorkEvidence(sessionId, evidence, producer),
     onDispatchSettledLate: (settlement) => context.followUps.onDispatchSettledLate(settlement)
   })
 }
