@@ -9,6 +9,7 @@ import {
   neverThrowingStructuredAgentSessionLogger,
   type StructuredAgentSessionLogger
 } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+import type { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
 import { ZcodeTimelineTranslator } from './zcode-timeline-translator'
 import { redactZcodeJournalSecrets } from '../../desktop/zcode-journal-secret-sieve'
 
@@ -23,6 +24,8 @@ export type ZcodeStructuredLaneDeps = {
   generation: string
   providerSessionId: string
   logger: StructuredAgentSessionLogger
+  /** The child-frame linkage the session owns; the translator and (04-03) the roster share one registry. */
+  linkage?: ZcodeSubagentLinkage | null
   /** First provider event confirms receipt of an Orca send, naming its provider turn when known. */
   onInputAccepted: (
     clientMessageId: string,
@@ -48,7 +51,10 @@ export class ZcodeStructuredLane {
 
   constructor(private readonly deps: ZcodeStructuredLaneDeps) {
     this.logger = neverThrowingStructuredAgentSessionLogger(deps.logger)
-    this.translator = new ZcodeTimelineTranslator({ providerSessionId: deps.providerSessionId })
+    this.translator = new ZcodeTimelineTranslator({
+      providerSessionId: deps.providerSessionId,
+      linkage: deps.linkage
+    })
     this.assembler = createProviderTimelineAssembler({
       sink: deps.sink,
       sessionId: deps.sessionId,
