@@ -13,6 +13,7 @@ import type {
   AgentJournalQuestionItem
 } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
+import type { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
 import { zcodeModelStreamingEvents, zcodeToolUpdatedEvents } from './zcode-tool-stream-translation'
 import { ZcodeGoalTracker, zcodeGoalSetEvents } from './zcode-goal-events'
 import { ZcodeTurnAttribution } from './zcode-turn-attribution'
@@ -29,6 +30,8 @@ export type ZcodePromptRequest = {
 
 export type ZcodeTimelineTranslatorOptions = {
   providerSessionId: string
+  /** The child-frame linkage; when present, mirrored child tool frames route to their child (D-01). */
+  linkage?: ZcodeSubagentLinkage | null
 }
 
 type TurnStartedPayload = {
@@ -49,9 +52,11 @@ export class ZcodeTimelineTranslator {
   private readonly turnInputMessageIds = new Map<string, string>()
   private readonly attribution = new ZcodeTurnAttribution()
   private readonly goals = new ZcodeGoalTracker()
+  private readonly linkage: ZcodeSubagentLinkage | null
 
   constructor(options: ZcodeTimelineTranslatorOptions) {
     this.providerSessionId = options.providerSessionId
+    this.linkage = options.linkage ?? null
   }
 
   /** Arms a send so the next matching provider echo settles it. */
@@ -62,9 +67,8 @@ export class ZcodeTimelineTranslator {
   /** A send that never became a turn leaves the in-flight roster. */
   forgetSend(clientMessageId: string): void {
     const index = this.inFlight.findIndex((send) => send.clientMessageId === clientMessageId)
-    if (index !== -1) {
-      this.inFlight.splice(index, 1)
-    }
+    // deleteCount 0 at a miss is a no-op, so the found branch is the only remover.
+    this.inFlight.splice(index, index === -1 ? 0 : 1)
   }
 
   get currentTurnKey(): string | null {
@@ -86,10 +90,12 @@ export class ZcodeTimelineTranslator {
   }
 
   private join(turnKey: string | null): { thread: string; turn?: string } {
-    return {
-      thread: this.providerSessionId,
-      ...(turnKey ? { turn: turnKey } : {})
-    }
+    return { thread: this.providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
+  }
+
+  /** Tool cards with the linkage wired, so a mirrored child frame routes to its child. */
+  private toolUpdated(payload: unknown): ProviderTimelineEvent[] {
+    return zcodeToolUpdatedEvents(payload, this.openTurnKey, this.providerSessionId, this.linkage)
   }
 
   /** Translate one `session/event` notification into timeline events. */
@@ -101,7 +107,7 @@ export class ZcodeTimelineTranslator {
       case 'model.streaming':
         return zcodeModelStreamingEvents(payload, this.openTurnKey, this.providerSessionId)
       case 'tool.updated':
-        return zcodeToolUpdatedEvents(payload, this.openTurnKey, this.providerSessionId)
+        return this.toolUpdated(payload)
       case 'turn.completed':
         return this.turnCompleted(payload, at)
       case 'turn.failed':
@@ -216,9 +222,7 @@ export class ZcodeTimelineTranslator {
         ...(typeof record?.durationMs === 'number' ? { durationMs: record.durationMs } : {})
       }
     ]
-    if (usage.length > 0) {
-      events.push(usage[0]!)
-    }
+    events.push(...usage)
     this.openTurnKey = null
     return events
   }
