@@ -15,6 +15,7 @@ import {
   createZcodeSubagentRoster,
   type ZcodeSubagentRoster
 } from '../subagents/zcode-subagent-roster'
+import { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
 import { openZcodeSession } from './zcode-structured-session-open'
 import { answerZcodeServerRequest } from './zcode-structured-session-server-request'
 import { ZcodeRuntimeHeadersAsks } from './zcode-runtime-headers-ask'
@@ -28,6 +29,8 @@ export class ZcodeStructuredSession {
   readonly prompts: ZcodeStructuredPrompts
   readonly turns: ZcodeStructuredTurns
   readonly subagents: ZcodeSubagentRoster
+  /** The one child-frame registry: the lane's translator and (04-03) the roster read share it. */
+  readonly subagentLinkage = new ZcodeSubagentLinkage()
   lane: ZcodeStructuredLane | null = null
   providerSessionId: string | null = null
   /** The account push ran with credentials during acquire; open skips repeating it. */
@@ -208,10 +211,6 @@ export class ZcodeStructuredSession {
     this.options.adoptDeclaredModels(this.declaredModels, levels)
   }
 
-  publishOptionsFromOpen(): void {
-    this.publishOptions()
-  }
-
   /** Writes one option through the session, journaling a model switch the fold never hides. */
   async setOption(
     key: string,
@@ -232,7 +231,8 @@ export class ZcodeStructuredSession {
     return result
   }
 
-  private publishOptions(): void {
+  /** The open handshake's publish entry (open is a free function beside this class). */
+  publishOptions(): void {
     this.deps.onEvent({
       type: 'options-reported',
       sessionId: this.deps.acquire.identity.sessionId,
