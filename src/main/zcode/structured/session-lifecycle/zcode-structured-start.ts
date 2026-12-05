@@ -23,7 +23,7 @@ import {
 } from '../credentials/zcode-account-config-push'
 import { ZcodeStructuredSession } from './zcode-structured-session'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
-import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import type { ZcodeChatCredentialOutcome } from '../credentials/zcode-chat-credentials'
 import type {
   ZcodeStructuredLaunch,
   ZcodeStructuredSessionAdapterDeps
@@ -57,13 +57,19 @@ export async function startZcodeStructuredSession(input: {
   recordStartFailure: (failure: AgentSessionStartFailure) => void
 }): Promise<ZcodeStartedChild> {
   const { acquire, deps, events } = input
-  const chatCredentials = await deps.resolveChatCredentials()
+  // The chat-open resolve rides the outcome form when wired: the coded exchange refusal threads
+  // to the session beside the credentials, so its one say-so row publishes through the sieve.
+  const chatOutcome = (await deps.resolveChatCredentialOutcome?.()) ?? {
+    credentials: await deps.resolveChatCredentials(),
+    exchangeRefusal: null
+  }
+  const chatCredentials = chatOutcome.credentials
   const logger = deps.logger ?? createStructuredAgentSessionLogger()
   const sink = events ? providerTimelineSink(events) : null
   if (!sink) {
     throw new AgentSessionPreSpawnError(new Error('zcode chats need a journal sink'))
   }
-  const child = await spawnWiredChild(input, logger, input.launch, chatCredentials).catch(
+  const child = await spawnWiredChild(input, logger, input.launch, chatOutcome).catch(
     async (error: unknown) => {
       // A spawn that never produced a child still owns the mount-at-launch it resolved.
       await input.launch.release?.().catch(() => undefined)
@@ -141,7 +147,7 @@ async function spawnWiredChild(
   },
   logger: StructuredAgentSessionLogger,
   launch: ZcodeStructuredLaunch,
-  chatCredentials: ZcodeChatCredentials | null
+  chatOutcome: ZcodeChatCredentialOutcome
 ): Promise<WiredChild> {
   const { acquire, deps, events } = input
   const identity = providerSpawnedProcessIdentity(
@@ -228,7 +234,8 @@ async function spawnWiredChild(
       requestTimeoutMs: deps.requestTimeoutMs ?? null,
       onEvent: (event) => deps.onEvent?.(event),
       resumeSessionId: launch.resumeSessionId,
-      credentials: chatCredentials,
+      credentials: chatOutcome.credentials,
+      exchangeRefusal: chatOutcome.exchangeRefusal,
       forceClose: input.forceClose,
       onSettled: input.onSettled
     },
