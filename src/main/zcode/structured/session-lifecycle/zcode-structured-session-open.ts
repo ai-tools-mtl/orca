@@ -132,6 +132,7 @@ export async function openZcodeSession(
     agent: 'zcode',
     generation: session.deps.generation,
     providerSessionId,
+    linkage: session.subagentLinkage,
     logger: session.deps.logger ?? createStructuredAgentSessionLogger(),
     now: session.deps.now,
     onInputAccepted: (clientMessageId, providerTurnId, providerMessageId) => {
@@ -193,7 +194,7 @@ export async function openZcodeSession(
         .catch(() => undefined)
     }
   }
-  session.publishOptionsFromOpen()
+  session.publishOptions()
   session.probeCommands()
   // The open-path roster refresh: fire-and-forget — the open must never fail because a read did.
   session.subagents.refresh('open').catch(() => undefined)
