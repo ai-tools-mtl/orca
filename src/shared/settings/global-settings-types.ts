@@ -29,7 +29,7 @@ import type { NotificationSettings } from '../notifications/notification-setting
 import type { CtrlTabOrderMode } from '../workspace-layout/tab-groups/tab-types'
 import type { TerminalQuickCommand } from '../terminal/quick-commands/terminal-quick-command-types'
 import type { TuiAgent } from '../agent-launch/catalog/tui-agent'
-import type { ZcodePlanSite } from '../agent-accounts/usage-credentials/zcode-plan-sites'
+import type { ZcodePlanSettings } from './zcode-plan-settings'
 import type { GitDiffEncoding } from '../git/diff/git-diff-encoding'
 import type {
   AgentDashboardMode,
@@ -47,7 +47,8 @@ import type { WorktreeVisibilityDefaults } from '../repository/repo-types'
 /** MiniMax account region used to select the quota endpoint. */
 export type MiniMaxEndpoint = 'overseas' | 'cn'
 
-export type GlobalSettings = GlobalSettingsBase & {
+export type GlobalSettings = GlobalSettingsBase &
+  ZcodePlanSettings & {
   workspaceDir: string
   /** Host-owned defaults used when a repository has no explicit visibility override. */
   worktreeVisibilityDefaults?: WorktreeVisibilityDefaults
@@ -370,16 +371,6 @@ export type GlobalSettings = GlobalSettingsBase & {
   minimaxUsageModels: string
   /** MiniMax account region; defaults to overseas for existing users. */
   minimaxEndpoint: MiniMaxEndpoint
-  /** GLM Coding Plan site whose API key is saved in AI Provider Accounts; defaults to the international Z.AI console. */
-  zcodePlanSite?: ZcodePlanSite
-  /** Orca exchanges an existing `zcode-api-key` from the ZCode Desktop login for a short-lived
-   *  signing token against api.z.ai, so a Desktop-signed-in user's coding-plan models work in
-   *  Orca without a pasted key. Ships off: with this key absent the exchange never runs and
-   *  nothing reaches api.z.ai. Risk (z.ai usage policy, docs.z.ai/devpack/usage-policy): the
-   *  GLM Coding Plan may only be used within officially supported tools, and use in unsupported
-   *  tools may result in restricted benefits — rate limiting or an account freeze. Enable only
-   *  if you accept that exposure for your account. */
-  zcodeDesktopLoginExchangeEnabled?: boolean
   /** Poll Claude usage with existing CLI credentials. Off uses live terminal readings only. */
   claudeOAuthUsageEnabled: boolean
   /** Per-agent CLI command overrides. A missing key means use the catalog default binary name. */
