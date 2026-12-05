@@ -334,4 +334,374 @@ describe('foldZcodeSubagentRoster', () => {
       child: { handle: { id: 'sess_subagent_agent_22222222-2222-4c05-9bb4-a12aade1d50b' } }
     })
   })
+
+  it('folds a reply whose ended items span two pages to the full set — order preserved, none dropped at the boundary', () => {
+    // frames/40-subagents-volume.jsonl (the SC4 volume run of record, 2026-12-05): page 1 answered
+    // 20 of 24 ended rows with the endedCursor continuation and page 2 answered the remaining 4;
+    // both pages hand-copied verbatim below. The reply is the exact merged shape readRoster
+    // produces after its page loop (items: page 1 ++ page 2, nextCursor from page 2 — absent).
+    const VOLUME_TWO_PAGE_REPLY: ZcodeSubagentRosterReply = {
+      running: [],
+      ended: {
+        total: 24,
+        items: [
+          {
+            childSessionId: 'sess_subagent_agent_eac27062-c9fe-41d5-afd7-c4982d409107',
+            agentId: 'agent_eac27062-c9fe-41d5-afd7-c4982d409107',
+            toolCallId: 'call_0d1052d6b8874dbb88ef61c2',
+            subagentType: 'Explore',
+            title: 'Probe child 20 read notes',
+            startedAt: 1796504026535,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504062545
+          },
+          {
+            childSessionId: 'sess_subagent_agent_0b2e74cf-7546-4dda-b02c-450d9f9b2201',
+            agentId: 'agent_0b2e74cf-7546-4dda-b02c-450d9f9b2201',
+            toolCallId: 'call_9ef3ffac66124b558eecc241',
+            subagentType: 'Explore',
+            title: 'Probe child 19 read notes',
+            startedAt: 1796504026534,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504054284
+          },
+          {
+            childSessionId: 'sess_subagent_agent_30eec865-a4b4-4e90-b9bf-14bf70190eca',
+            agentId: 'agent_30eec865-a4b4-4e90-b9bf-14bf70190eca',
+            toolCallId: 'call_239059e1574a4be7bd7945cf',
+            subagentType: 'Explore',
+            title: 'Probe child 15 read notes',
+            startedAt: 1796504026532,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504054258
+          },
+          {
+            childSessionId: 'sess_subagent_agent_cd29d604-e5c6-4038-a509-d3d60e7639c7',
+            agentId: 'agent_cd29d604-e5c6-4038-a509-d3d60e7639c7',
+            toolCallId: 'call_4e970b1b5e6442c29a06a2fd',
+            subagentType: 'Explore',
+            title: 'Probe child 17 read notes',
+            startedAt: 1796504026533,
+            status: 'success',
+            summary:
+              'First line: "probe-child-notes line one: the child reads this file and reports it."',
+            endedAt: 1796504054233
+          },
+          {
+            childSessionId: 'sess_subagent_agent_e2acfe5b-a64d-4679-a20f-b3e4670e5d5c',
+            agentId: 'agent_e2acfe5b-a64d-4679-a20f-b3e4670e5d5c',
+            toolCallId: 'call_1489a4d08f1a47cabf1f0216',
+            subagentType: 'Explore',
+            title: 'Probe child 14 read notes',
+            startedAt: 1796504026532,
+            status: 'success',
+            summary:
+              'The first line of the file is: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504051569
+          },
+          {
+            childSessionId: 'sess_subagent_agent_5ec39555-9300-4ca3-b06a-379177272c3d',
+            agentId: 'agent_5ec39555-9300-4ca3-b06a-379177272c3d',
+            toolCallId: 'call_34bd916ee2f347d9a71899f1',
+            subagentType: 'Explore',
+            title: 'Probe child 13 read notes',
+            startedAt: 1796504026531,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504051536
+          },
+          {
+            childSessionId: 'sess_subagent_agent_f50a9542-7756-42de-990c-304591063276',
+            agentId: 'agent_f50a9542-7756-42de-990c-304591063276',
+            toolCallId: 'call_a60a3e760ca74aedabf8ce06',
+            subagentType: 'Explore',
+            title: 'Probe child 22 read notes',
+            startedAt: 1796504026536,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504051505
+          },
+          {
+            childSessionId: 'sess_subagent_agent_1a3d696c-6e58-46e3-8490-42ba4fedd009',
+            agentId: 'agent_1a3d696c-6e58-46e3-8490-42ba4fedd009',
+            toolCallId: 'call_a3f2d662e61a43058ce9ef0f',
+            subagentType: 'Explore',
+            title: 'Probe child 18 read notes',
+            startedAt: 1796504026534,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504051474
+          },
+          {
+            childSessionId: 'sess_subagent_agent_f0dba85f-c013-409f-a234-a28ba0dfc765',
+            agentId: 'agent_f0dba85f-c013-409f-a234-a28ba0dfc765',
+            toolCallId: 'call_85d192a83e094b7d80109e68',
+            subagentType: 'Explore',
+            title: 'Probe child 16 read notes',
+            startedAt: 1796504026533,
+            status: 'success',
+            summary: 'probe-child-notes line one: the child reads this file and reports it.',
+            endedAt: 1796504051059
+          },
+          {
+            childSessionId: 'sess_subagent_agent_dd98d5dd-d94a-4ccf-9a96-087a23676cb1',
+            agentId: 'agent_dd98d5dd-d94a-4ccf-9a96-087a23676cb1',
+            toolCallId: 'call_951ddd3e2f7148aa80b4c1dc',
+            subagentType: 'Explore',
+            title: 'Probe child 21 read notes',
+            startedAt: 1796504026536,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504047704
+          },
+          {
+            childSessionId: 'sess_subagent_agent_5944099d-1306-43c5-a7e5-93ed93d66e42',
+            agentId: 'agent_5944099d-1306-43c5-a7e5-93ed93d66e42',
+            toolCallId: 'call_058fbcc791d742abb3e41cfd',
+            subagentType: 'Explore',
+            title: 'Probe child 24 read notes',
+            startedAt: 1796504034045,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504046762
+          },
+          {
+            childSessionId: 'sess_subagent_agent_4d7e80d4-4373-421e-94c3-2bb963878583',
+            agentId: 'agent_4d7e80d4-4373-421e-94c3-2bb963878583',
+            toolCallId: 'call_50f0d84571694e3991f44a53',
+            subagentType: 'Explore',
+            title: 'Probe child 23 read notes',
+            startedAt: 1796504034044,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796504046438
+          },
+          {
+            childSessionId: 'sess_subagent_agent_1957a228-b064-49e3-a232-919c47102bec',
+            agentId: 'agent_1957a228-b064-49e3-a232-919c47102bec',
+            toolCallId: 'call_88509a5e2c4b486d960e5feb',
+            subagentType: 'Explore',
+            title: 'Probe child 9 read notes',
+            startedAt: 1796503551129,
+            status: 'success',
+            summary:
+              'First line: "probe-child-notes line one: the child reads this file and reports it."',
+            endedAt: 1796503582318
+          },
+          {
+            childSessionId: 'sess_subagent_agent_f3ea60ec-2c68-4bd2-ba77-c6cadf2ac32a',
+            agentId: 'agent_f3ea60ec-2c68-4bd2-ba77-c6cadf2ac32a',
+            toolCallId: 'call_42279348d8874025bbd9dea3',
+            subagentType: 'Explore',
+            title: 'Probe child 11 read notes',
+            startedAt: 1796503557964,
+            status: 'success',
+            summary:
+              'First line: probe-child-notes line one: the child reads this file and reports it.',
+            endedAt: 1796503582285
+          },
+          {
+            childSessionId: 'sess_subagent_agent_b46bdde5-45fe-42cf-99a4-939abb599cd4',
+            agentId: 'agent_b46bdde5-45fe-42cf-99a4-939abb599cd4',
+            toolCallId: 'call_bfe07306d53d4dd9bbccec50',
+            subagentType: 'Explore',
+            title: 'Probe child 12 read notes',
+            startedAt: 1796503557965,
+            status: 'success',
+            summary: 'probe-child-notes line one: the child reads this file and reports it.',
+            endedAt: 1796503581333
+          },
+          {
+            childSessionId: 'sess_subagent_agent_8d2fe54a-c4de-4e58-92de-7fcc66852270',
+            agentId: 'agent_8d2fe54a-c4de-4e58-92de-7fcc66852270',
+            toolCallId: 'call_523f0f87531340ecbc1d1019',
+            subagentType: 'Explore',
+            title: 'Probe child 8 read notes',
+            startedAt: 1796503551128,
+            status: 'success',
+            summary:
+              'The first line is: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503580598
+          },
+          {
+            childSessionId: 'sess_subagent_agent_94833509-513d-4c01-8eff-2536fe4fa485',
+            agentId: 'agent_94833509-513d-4c01-8eff-2536fe4fa485',
+            toolCallId: 'call_b2f80995ee2445cbb1a0ce26',
+            subagentType: 'Explore',
+            title: 'Probe child 7 read notes',
+            startedAt: 1796503551127,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503579808
+          },
+          {
+            childSessionId: 'sess_subagent_agent_f4cf43ea-50ee-478d-a905-e7bb2c720fd0',
+            agentId: 'agent_f4cf43ea-50ee-478d-a905-e7bb2c720fd0',
+            toolCallId: 'call_71718012c32f4477ae9ba062',
+            subagentType: 'Explore',
+            title: 'Probe child 6 read notes',
+            startedAt: 1796503551126,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503578808
+          },
+          {
+            childSessionId: 'sess_subagent_agent_dec652a3-64f7-4e74-8ac2-87c309745b4b',
+            agentId: 'agent_dec652a3-64f7-4e74-8ac2-87c309745b4b',
+            toolCallId: 'call_837fcd506c524212b9aeb4d1',
+            subagentType: 'Explore',
+            title: 'Probe child 10 read notes',
+            startedAt: 1796503551129,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503577772
+          },
+          {
+            childSessionId: 'sess_subagent_agent_b8138d26-1412-4bcc-86f7-c1dee652f315',
+            agentId: 'agent_b8138d26-1412-4bcc-86f7-c1dee652f315',
+            toolCallId: 'call_dcb4c376ca6a4e2ea9a4ced0',
+            subagentType: 'Explore',
+            title: 'Probe child 4 read notes',
+            startedAt: 1796503551124,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503573914
+          },
+          {
+            childSessionId: 'sess_subagent_agent_6fd1519b-a5a7-45ed-9cd0-29811578a7e7',
+            agentId: 'agent_6fd1519b-a5a7-45ed-9cd0-29811578a7e7',
+            toolCallId: 'call_04d3e5f284004db1b3de2d57',
+            subagentType: 'Explore',
+            title: 'Probe child 3 read notes',
+            startedAt: 1796503551123,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503572165
+          },
+          {
+            childSessionId: 'sess_subagent_agent_65a4be6e-fb2b-4f8b-8dea-4880364cf742',
+            agentId: 'agent_65a4be6e-fb2b-4f8b-8dea-4880364cf742',
+            toolCallId: 'call_8470271321864905bb05836c',
+            subagentType: 'Explore',
+            title: 'Probe child 2 read notes',
+            startedAt: 1796503551122,
+            status: 'success',
+            summary:
+              'First line: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503572137
+          },
+          {
+            childSessionId: 'sess_subagent_agent_62a1174a-ad18-4b06-9011-f42e60e53be0',
+            agentId: 'agent_62a1174a-ad18-4b06-9011-f42e60e53be0',
+            toolCallId: 'call_b0066c6b05824070a5c632b0',
+            subagentType: 'Explore',
+            title: 'Probe child 5 read notes',
+            startedAt: 1796503551125,
+            status: 'success',
+            summary:
+              'Line 1: `probe-child-notes line one: the child reads this file and reports it.`',
+            endedAt: 1796503572106
+          },
+          {
+            childSessionId: 'sess_subagent_agent_2d108d7f-8511-431b-bfd1-ce80bb3d29f2',
+            agentId: 'agent_2d108d7f-8511-431b-bfd1-ce80bb3d29f2',
+            toolCallId: 'call_f7b28b9463dd4eed81533d60',
+            subagentType: 'Explore',
+            title: 'Probe child 1 read notes',
+            startedAt: 1796503551119,
+            status: 'success',
+            summary: 'probe-child-notes line one: the child reads this file and reports it.',
+            endedAt: 1796503571810
+          }
+        ]
+      }
+    }
+    const evidence = foldZcodeSubagentRoster(VOLUME_TWO_PAGE_REPLY, OBSERVED_AT)
+    // Every item mapped: each ended row lands as its own idle observation plus its terminal edge.
+    expect(evidence).toHaveLength(48)
+    const endedEdges = evidence.filter((edge) => edge.type === 'ended')
+    const idleEdges = evidence.filter((edge) => edge.type === 'live')
+    expect(endedEdges).toHaveLength(24)
+    expect(idleEdges).toHaveLength(24)
+    // Order preserved: page 1's rows first (page order), then page 2's — none dropped at the boundary.
+    const endedIds = endedEdges.map((edge) => ({ type: edge.type, id: edge.handle.id }))
+    expect(endedIds.map((edge) => edge.id)).toEqual([
+      'sess_subagent_agent_eac27062-c9fe-41d5-afd7-c4982d409107',
+      'sess_subagent_agent_0b2e74cf-7546-4dda-b02c-450d9f9b2201',
+      'sess_subagent_agent_30eec865-a4b4-4e90-b9bf-14bf70190eca',
+      'sess_subagent_agent_cd29d604-e5c6-4038-a509-d3d60e7639c7',
+      'sess_subagent_agent_e2acfe5b-a64d-4679-a20f-b3e4670e5d5c',
+      'sess_subagent_agent_5ec39555-9300-4ca3-b06a-379177272c3d',
+      'sess_subagent_agent_f50a9542-7756-42de-990c-304591063276',
+      'sess_subagent_agent_1a3d696c-6e58-46e3-8490-42ba4fedd009',
+      'sess_subagent_agent_f0dba85f-c013-409f-a234-a28ba0dfc765',
+      'sess_subagent_agent_dd98d5dd-d94a-4ccf-9a96-087a23676cb1',
+      'sess_subagent_agent_5944099d-1306-43c5-a7e5-93ed93d66e42',
+      'sess_subagent_agent_4d7e80d4-4373-421e-94c3-2bb963878583',
+      'sess_subagent_agent_1957a228-b064-49e3-a232-919c47102bec',
+      'sess_subagent_agent_f3ea60ec-2c68-4bd2-ba77-c6cadf2ac32a',
+      'sess_subagent_agent_b46bdde5-45fe-42cf-99a4-939abb599cd4',
+      'sess_subagent_agent_8d2fe54a-c4de-4e58-92de-7fcc66852270',
+      'sess_subagent_agent_94833509-513d-4c01-8eff-2536fe4fa485',
+      'sess_subagent_agent_f4cf43ea-50ee-478d-a905-e7bb2c720fd0',
+      'sess_subagent_agent_dec652a3-64f7-4e74-8ac2-87c309745b4b',
+      'sess_subagent_agent_b8138d26-1412-4bcc-86f7-c1dee652f315',
+      'sess_subagent_agent_6fd1519b-a5a7-45ed-9cd0-29811578a7e7',
+      'sess_subagent_agent_65a4be6e-fb2b-4f8b-8dea-4880364cf742',
+      'sess_subagent_agent_62a1174a-ad18-4b06-9011-f42e60e53be0',
+      'sess_subagent_agent_2d108d7f-8511-431b-bfd1-ce80bb3d29f2'
+    ])
+    expect(new Set(endedIds.map((edge) => edge.id)).size).toBe(24)
+    // The page-boundary rows fold like any other: each idle edge carries the row's facts, each
+    // terminal edge maps its summary and the success outcome.
+    expect(idleEdges[19]).toMatchObject({
+      child: {
+        handle: {
+          id: 'sess_subagent_agent_b8138d26-1412-4bcc-86f7-c1dee652f315',
+          runId: 'call_dcb4c376ca6a4e2ea9a4ced0'
+        },
+        state: 'idle',
+        name: 'Probe child 4 read notes'
+      }
+    })
+    expect(idleEdges[20]).toMatchObject({
+      child: {
+        handle: {
+          id: 'sess_subagent_agent_6fd1519b-a5a7-45ed-9cd0-29811578a7e7',
+          runId: 'call_04d3e5f284004db1b3de2d57'
+        },
+        state: 'idle',
+        name: 'Probe child 3 read notes'
+      }
+    })
+    expect(endedEdges[19]).toMatchObject({
+      handle: { id: 'sess_subagent_agent_b8138d26-1412-4bcc-86f7-c1dee652f315' },
+      outcome: 'succeeded',
+      lastMessage:
+        'First line: `probe-child-notes line one: the child reads this file and reports it.`'
+    })
+    expect(endedEdges[20]).toMatchObject({
+      handle: { id: 'sess_subagent_agent_6fd1519b-a5a7-45ed-9cd0-29811578a7e7' },
+      outcome: 'succeeded',
+      lastMessage:
+        'First line: `probe-child-notes line one: the child reads this file and reports it.`'
+    })
+  })
 })
