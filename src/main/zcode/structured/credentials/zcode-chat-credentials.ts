@@ -1,12 +1,27 @@
+import { getMainHttpClient } from '../../../network/http-client'
 import { readZcodePlanApiKey } from '../../zcode-plan-api-key-store'
 import {
   readZcodeV2PlanCredential,
   localZcodeCredentialHost
 } from '../../zcode-v2-plan-credentials'
 import {
+  configureZcodeDesktopExchange,
+  ensureZcodeDesktopExchangeToken
+} from '../../desktop/zcode-desktop-exchange'
+import { discoverZcodeDesktopInstall } from '../../desktop/zcode-desktop-discovery'
+import {
   resolveZcodeDesktopLogin,
+  resolveZcodeDesktopLoginToken,
   type ZcodeDesktopLoginRecognition
 } from '../../desktop/zcode-desktop-entitlement'
+import type {
+  ZcodeDesktopHost,
+  ZcodeDesktopKeyLoader
+} from '../../desktop/zcode-desktop-credential-store'
+import {
+  findBundledZcodeRuntime,
+  readBundledZcodeAppVersion
+} from '../launch/zcode-runtime-resolution'
 import type { ZcodePlanSite } from '../../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 
 // Headless zcode app-servers have no account models until their host pushes an entitled account
@@ -29,6 +44,17 @@ export type ZcodeChatCredentials = {
 export type ZcodeChatAccountSource = {
   /** The plan site the user connected to Orca, from settings; defaults to the v2 selection. */
   site?: ZcodePlanSite
+  /** The Desktop-login exchange ship-off switch, read per resolve. Entered only when exactly
+   *  true: absent or false keeps the arm out entirely, so the exchange module is never wired,
+   *  never constructed, and nothing reaches api.z.ai. */
+  exchangeEnabled?: boolean
+  /** Overrides for the exchange arm's Desktop-login read; production omits this and resolves
+   *  the real login through the local host. Script proofs inject a fabricated data dir and a
+   *  stub key loader, never the real keyring. */
+  exchangeLogin?: {
+    host?: ZcodeDesktopHost
+    loadKey?: ZcodeDesktopKeyLoader
+  }
 }
 
 export function zcodePlanProviderId(site: ZcodePlanSite): string {
@@ -58,6 +84,25 @@ export async function resolveZcodeChatCredentials(
     const site: ZcodePlanSite = source.site ?? 'bigmodel'
     return { site, apiKey, providerId: zcodePlanProviderId(site) }
   }
+  // The Desktop-login exchange arm — last, behind the ship-off switch. Every coded failure
+  // falls through to null exactly as before the arm existed; only a resolved token returns.
+  if (source.exchangeEnabled === true) {
+    const login = await resolveZcodeDesktopLoginToken({
+      site: source.site ?? 'bigmodel',
+      ...source.exchangeLogin
+    })
+    if (login.status === 'entitled') {
+      await wireZcodeDesktopLoginExchange()
+      const exchanged = await ensureZcodeDesktopExchangeToken(login.token)
+      if (exchanged.status === 'ok') {
+        return {
+          site: login.site,
+          apiKey: exchanged.token,
+          providerId: zcodePlanProviderId(login.site)
+        }
+      }
+    }
+  }
   return null
 }
 
@@ -75,6 +120,51 @@ export async function recognizeZcodeDesktopLogin(
     site: source.site ?? 'bigmodel',
     mode: ZCODE_DESKTOP_CODING_PLAN_MODE
   })
+}
+
+// The production injection (D-03/D-04): the exchange minter is configured once per process with
+// the main http client — the desktop app's Chromium session fetch, proxy/certificate-aware, the
+// sanctioned Electron-free port (headless hosts fall back to Node fetch) — and the real resolved
+// runtime version (the discovery winner, or the launch reader over the legacy runtime path when
+// discovery has no winner). A process with no resolvable version stays unwired: ensure then
+// answers the coded request-failed outcome and the arm falls through — never an invented or
+// Orca-own version. Script proofs run outside Electron and inject their own fetch and version
+// through the minter's configure surface, so wiring skips them entirely.
+let zcodeDesktopLoginExchangeWire: Promise<boolean> | null = null
+
+function wireZcodeDesktopLoginExchange(): Promise<boolean> {
+  if (zcodeDesktopLoginExchangeWire === null) {
+    zcodeDesktopLoginExchangeWire = (async () => {
+      if (process.versions.electron === undefined) {
+        return false
+      }
+      const version = await resolveZcodeDesktopRuntimeVersion()
+      if (version === null) {
+        console.warn('[zcode] desktop login exchange not wired', { reason: 'no-runtime-version' })
+        return false
+      }
+      configureZcodeDesktopExchange({
+        fetchImpl: (input, init) => getMainHttpClient().fetch(input, init),
+        clientVersion: version
+      })
+      return true
+    })()
+  }
+  return zcodeDesktopLoginExchangeWire
+}
+
+// The version source mirrors the launch resolution: the discovery winner's own record (an
+// AppImage name carries its version only when parseable — the staged rank rejects the rest), or
+// the same bundle-metadata reader the launch path runs over the legacy runtime path.
+async function resolveZcodeDesktopRuntimeVersion(): Promise<string | null> {
+  const { winner } = await discoverZcodeDesktopInstall()
+  if (winner === null) {
+    const legacy = findBundledZcodeRuntime()
+    return legacy === null ? null : readBundledZcodeAppVersion(legacy)
+  }
+  return winner.kind === 'appimage'
+    ? winner.version
+    : readBundledZcodeAppVersion(winner.runtimePath)
 }
 
 async function readZcodePlanApiKeyOrNull(): Promise<string | null> {

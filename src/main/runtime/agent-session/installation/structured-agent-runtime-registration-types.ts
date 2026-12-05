@@ -92,6 +92,7 @@ export type StructuredAgentModelCatalogDeps = Pick<
   | 'resolveShellEnvironmentPolicy'
   | 'resolveAgentLaunchEnv'
   | 'resolveZcodeChatPlanSite'
+  | 'resolveZcodeDesktopLoginExchangeEnabled'
 >
 export type StructuredAgentModelCatalogContext = {
   deps: StructuredAgentModelCatalogDeps

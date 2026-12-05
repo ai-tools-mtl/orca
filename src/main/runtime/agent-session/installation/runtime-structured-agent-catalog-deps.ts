@@ -61,6 +61,8 @@ export function structuredAgentCatalogDependencies(
       isTuiAgent(agent) ? host.structuredAgentLaunchEnv(agent, host.getSettings()) : {},
     resolveAgentCommandSettings: () => host.getSettings(),
     resolveZcodeChatPlanSite: () => host.getSettings().zcodePlanSite,
+    resolveZcodeDesktopLoginExchangeEnabled: () =>
+      host.getSettings().zcodeDesktopLoginExchangeEnabled === true,
     resolveCodexAccountKind: (home) => resolveStructuredCodexAccountKind(home, host.getSettings()),
     bindClaudeRateLimits: (home, accountId) =>
       host.usageRateLimits()?.bindClaudeRateLimits(home, accountId),
