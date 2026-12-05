@@ -85,6 +85,9 @@ export type StructuredAgentSessionRuntimeDeps = StructuredAgentSessionTransportO
   resolveAgentCommandSettings?: () => StructuredAgentCommandSettings
   /** The plan site zcode chats present credentials for; absent reads zcode's own selection. */
   resolveZcodeChatPlanSite?: () => GlobalSettings['zcodePlanSite']
+  /** The Desktop-login exchange ship-off switch, read per resolve; absent reads off, so the
+   *  exchange module is never configured, never constructed, and nothing reaches api.z.ai. */
+  resolveZcodeDesktopLoginExchangeEnabled?: () => boolean
   /** See `StructuredAgentLaunchSources.resolveInstructions`. */
   resolveSessionInstructions?: (
     record: AgentSessionRecord,

@@ -31,7 +31,10 @@ export function createZcodeAdapter(
       resolveEnvironment: () => context.environment.resolveAgentEnvironment('zcode'),
       resolveCommandSettings: deps.resolveAgentCommandSettings,
       resolveChatCredentials: () =>
-        resolveZcodeChatCredentials({ site: deps.resolveZcodeChatPlanSite?.() })
+        resolveZcodeChatCredentials({
+          site: deps.resolveZcodeChatPlanSite?.(),
+          exchangeEnabled: deps.resolveZcodeDesktopLoginExchangeEnabled?.() === true
+        })
     }),
     resolveLaunch: composeStructuredLaunch(
       ZCODE_STRUCTURED_AGENT,
@@ -41,7 +44,10 @@ export function createZcodeAdapter(
       })
     ),
     resolveChatCredentials: () =>
-      resolveZcodeChatCredentials({ site: deps.resolveZcodeChatPlanSite?.() }),
+      resolveZcodeChatCredentials({
+        site: deps.resolveZcodeChatPlanSite?.(),
+        exchangeEnabled: deps.resolveZcodeDesktopLoginExchangeEnabled?.() === true
+      }),
     logger: deps.logger,
     onEvent: (event) => {
       // The lifecycle arms carry the fence; the translator's plain `ended` is diagnostics only.
