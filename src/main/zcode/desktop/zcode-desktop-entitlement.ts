@@ -1,4 +1,5 @@
-/** The Desktop-login recognition: the decrypted login token plus the setting.json family gate. */
+/** The Desktop-login recognition plus the Phase 7 token accessor: the decrypted login token
+ *  behind the setting.json family gate — presence for recognition, the value for the exchange. */
 import { z } from 'zod'
 import type { ZcodePlanSite } from '../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 import { readNodeFileSyncWithinLimit } from '../../../shared/file-content/node-bounded-file-reader'
@@ -49,10 +50,22 @@ export type ZcodeDesktopLoginRecognition =
   | { status: 'entitled'; site: ZcodePlanSite }
   | { status: 'not-entitled'; site: ZcodePlanSite; reason: ZcodeDesktopLoginReason }
 
+// The builtin coding-plan rule's mode: the connection kind a Desktop selection must equal for
+// the coding-plan path (familysel.go:79-91). The mode belongs with the ported rule; the token
+// accessor below pins it so the exchange's own contract needs no mode parameter.
+export const ZCODE_DESKTOP_CODING_PLAN_MODE = 'individual-coding-plan'
+
+// The widened Phase 7 seam: the same gate as the recognition, carrying the stripped login token
+// on entitled under the exchange's own contract (zcode-desktop-exchange.ts).
+export type ZcodeDesktopLoginToken =
+  | { status: 'entitled'; site: ZcodePlanSite; token: string }
+  | { status: 'not-entitled'; reason: ZcodeDesktopLoginReason }
+
 // LoginToken (credstore.go:195-208): the oauth:<family>:access_token entry with exactly one
 // leading "Bearer " ASCII prefix stripped; a value without the prefix passes unchanged. The
-// value exists only in this scope — recognition carries presence, never token or entry values
-// (this is the Phase 7 exchange seam; the exchange consumes it through its own contract).
+// value is carried only by resolveZcodeDesktopLoginToken on entitled (the exchange's own
+// contract) — recognition still carries presence, never token or entry values, and the value
+// never logs.
 function loginToken(entries: Record<string, string>, family: string): string | null {
   const value = entries[`${OAUTH_KEY_PREFIX}${family}${OAUTH_KEY_SUFFIX}`]
   if (value === undefined) {
@@ -69,17 +82,22 @@ function defaultDesktopKeyLoader(host: ZcodeDesktopHost): ZcodeDesktopKeyLoader 
   return () => reader(zcodeDesktopCredentialsPath(host))
 }
 
-export async function resolveZcodeDesktopLogin(input: {
+// The shared gate+store chain behind both exports (familysel.go:79-125): setting.json gate,
+// then the store read, then token presence. The token value exists only in this chain's scope.
+type ZcodeDesktopLoginChain =
+  | { status: 'entitled'; site: ZcodePlanSite; token: string }
+  | { status: 'not-entitled'; site: ZcodePlanSite; reason: ZcodeDesktopLoginReason }
+
+async function resolveDesktopLoginChain(input: {
   site: ZcodePlanSite
-  /** The rule's mode the selected connection kind must equal (familysel.go:79-91). */
   mode: string
   host?: ZcodeDesktopHost
   loadKey?: ZcodeDesktopKeyLoader
-}): Promise<ZcodeDesktopLoginRecognition> {
+}): Promise<ZcodeDesktopLoginChain> {
   const host = input.host ?? localZcodeDesktopHost()
   const loadKey = input.loadKey ?? defaultDesktopKeyLoader(host)
   const family = input.site
-  const notEntitled = (reason: ZcodeDesktopLoginReason): ZcodeDesktopLoginRecognition => ({
+  const notEntitled = (reason: ZcodeDesktopLoginReason): ZcodeDesktopLoginChain => ({
     status: 'not-entitled',
     site: input.site,
     reason
@@ -139,5 +157,36 @@ export async function resolveZcodeDesktopLogin(input: {
   if (token === null) {
     return notEntitled('token-absent')
   }
-  return { status: 'entitled', site: input.site }
+  return { status: 'entitled', site: input.site, token }
+}
+
+export async function resolveZcodeDesktopLogin(input: {
+  site: ZcodePlanSite
+  /** The rule's mode the selected connection kind must equal (familysel.go:79-91). */
+  mode: string
+  host?: ZcodeDesktopHost
+  loadKey?: ZcodeDesktopKeyLoader
+}): Promise<ZcodeDesktopLoginRecognition> {
+  const chain = await resolveDesktopLoginChain(input)
+  // Recognition carries presence, never token or entry values.
+  return chain.status === 'entitled'
+    ? { status: 'entitled', site: chain.site }
+    : { status: 'not-entitled', site: chain.site, reason: chain.reason }
+}
+
+/** The exchange's login-token accessor: the same gate, carrying the stripped token on entitled.
+ *  The token never logs and never leaves main-process memory (the minter's fingerprint is the
+ *  only derivative that survives a process scope). */
+export async function resolveZcodeDesktopLoginToken(input: {
+  site: ZcodePlanSite
+  host?: ZcodeDesktopHost
+  loadKey?: ZcodeDesktopKeyLoader
+}): Promise<ZcodeDesktopLoginToken> {
+  const chain = await resolveDesktopLoginChain({
+    ...input,
+    mode: ZCODE_DESKTOP_CODING_PLAN_MODE
+  })
+  return chain.status === 'entitled'
+    ? { status: 'entitled', site: chain.site, token: chain.token }
+    : { status: 'not-entitled', reason: chain.reason }
 }
