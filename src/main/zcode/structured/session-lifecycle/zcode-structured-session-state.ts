@@ -94,6 +94,12 @@ export type ZcodeStructuredSessionDeps = {
   exchangeRefusal?: ZcodeChatExchangeRefusal | null
   forceClose: (sessionId: string, reason: string) => void
   onSettled: (settlement: ZcodeSendSettlement) => void
+  /** Delivered after journal admission; producer is the reporting child's sink. */
+  onChildWorkEvidence?: (
+    sessionId: string,
+    evidence: AgentChildWorkEvidence[],
+    producer?: StructuredAgentSessionChildWorkProducer
+  ) => void
 }
 
 export type ZcodeStructuredSessionAdapterDeps = {

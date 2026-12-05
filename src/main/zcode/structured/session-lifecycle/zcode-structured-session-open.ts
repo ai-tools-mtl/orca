@@ -122,7 +122,7 @@ export async function openZcodeSession(
     { timeoutMs: timeout, onReply: throwIfAborted }
   )) as { snapshot?: unknown } | null
   throwIfAborted()
-  const laneSink = providerTimelineSink(session.sinkForOpen())
+  const laneSink = providerTimelineSink(session.sink)
   if (!laneSink) {
     throw new Error('zcode chats need a journal sink that accepts transitions')
   }
@@ -134,12 +134,15 @@ export async function openZcodeSession(
     providerSessionId,
     logger: session.deps.logger ?? createStructuredAgentSessionLogger(),
     now: session.deps.now,
-    onInputAccepted: (clientMessageId, providerTurnId, providerMessageId) =>
+    onInputAccepted: (clientMessageId, providerTurnId, providerMessageId) => {
       session.turns.accept(
         clientMessageId,
         providerTurnId,
         providerMessageId ?? session.lane?.translator.inputMessageIdOf(providerTurnId) ?? null
-      ),
+      )
+      // The accepted-turn echo is the roster's re-read trigger (D-03); it never fails the turn.
+      session.subagents.refresh('input-accepted').catch(() => undefined)
+    },
     onFailed: (reason) =>
       session.deps.forceClose(
         sessionId,
@@ -164,7 +167,7 @@ export async function openZcodeSession(
   // Couple journal backpressure to the provider reader: when the durable queue saturates it
   // pauses zcode's frames at the source instead of letting the lane's backlog grow unbounded.
   session.readingUnbind =
-    session.sinkForOpen().bindReadingControl?.({
+    session.sink.bindReadingControl?.({
       pauseReading: () => session.connection.pauseReading?.(),
       resumeReading: () => session.connection.resumeReading?.()
     }) ?? null
@@ -192,6 +195,8 @@ export async function openZcodeSession(
   }
   session.publishOptionsFromOpen()
   session.probeCommands()
+  // The open-path roster refresh: fire-and-forget — the open must never fail because a read did.
+  session.subagents.refresh('open').catch(() => undefined)
   return {
     link: {
       linkId: `zcode-${session.deps.acquire.fence}-${providerSessionId}`.slice(0, 128),
