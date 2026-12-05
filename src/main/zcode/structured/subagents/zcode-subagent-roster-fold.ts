@@ -1,6 +1,7 @@
 // Folds a zcode subagent roster reply into host child-work evidence: running rows become live
-// observations, ended rows terminal edges, childSessionId the thread_id handle. The one test
-// this phase commits is this fold as a codec (D-04); the mapping semantics reuse HighCWu's.
+// observations, ended rows land as their own idle observation plus their terminal edge
+// (childSessionId the thread_id handle). The one test this phase commits is this fold as a
+// codec (D-04); the mapping semantics reuse HighCWu's.
 
 import type { AgentChildWorkEvidence } from '../../../../shared/agent-status/child-work/agent-status-child-work-evidence'
 import type {
@@ -71,14 +72,30 @@ export function foldZcodeSubagentRoster(
     if (!row.childSessionId) {
       continue
     }
-    evidence.push({
-      type: 'ended',
-      observedAt,
+    const facts = {
       handle: {
-        idKind: 'thread_id',
+        idKind: 'thread_id' as const,
         id: row.childSessionId,
         ...(rowRunId(row) ? { runId: rowRunId(row) } : {})
       },
+      kind: 'agent' as const,
+      residency: 'background' as const,
+      ...(row.title ? { name: row.title } : {}),
+      ...(row.summary ? { description: row.summary } : {}),
+      ...(row.subagentType ? { agentType: row.subagentType } : {})
+    }
+    // The host's admission creates records from live evidence only, so an ended row lands as its
+    // own idle observation (the facts the roster carries) and its ending settles that record —
+    // the roster is poll-based and often first sees a child already ended.
+    evidence.push({
+      type: 'live',
+      observedAt,
+      child: { ...facts, state: 'idle', stoppable: false }
+    })
+    evidence.push({
+      type: 'ended',
+      observedAt,
+      handle: facts.handle,
       outcome: endedOutcome(row.status),
       ...(row.summary ? { lastMessage: row.summary } : {})
     })

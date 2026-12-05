@@ -153,7 +153,28 @@ describe('foldZcodeSubagentRoster', () => {
       type: 'live',
       child: { handle: { id: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b' } }
     })
+    // Each ended row lands as its own idle observation (the record-creating live evidence the
+    // host's admission heals against) followed by its terminal edge.
     expect(evidence.slice(1)).toEqual([
+      {
+        type: 'live',
+        observedAt: OBSERVED_AT,
+        child: {
+          handle: {
+            idKind: 'thread_id',
+            id: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
+            runId: 'call_59ed273a961d456f98950f64'
+          },
+          kind: 'agent',
+          residency: 'background',
+          state: 'idle',
+          name: 'Read probe file first line',
+          description:
+            'First line: probe-child-notes line one: the child reads this file and reports it.',
+          agentType: 'Explore',
+          stoppable: false
+        }
+      },
       {
         type: 'ended',
         observedAt: OBSERVED_AT,
@@ -167,6 +188,23 @@ describe('foldZcodeSubagentRoster', () => {
           'First line: probe-child-notes line one: the child reads this file and reports it.'
       },
       {
+        type: 'live',
+        observedAt: OBSERVED_AT,
+        child: {
+          handle: {
+            idKind: 'thread_id',
+            id: 'sess_subagent_agent_1d82cb1b-d3fb-4290-88c3-d81511a4e9aa',
+            runId: 'call_9d98a0f574cb4464a954ad40'
+          },
+          kind: 'agent',
+          residency: 'background',
+          state: 'idle',
+          name: 'Read probe file first line',
+          agentType: 'general-purpose',
+          stoppable: false
+        }
+      },
+      {
         type: 'ended',
         observedAt: OBSERVED_AT,
         handle: {
@@ -177,6 +215,23 @@ describe('foldZcodeSubagentRoster', () => {
         outcome: 'unknown'
       },
       {
+        type: 'live',
+        observedAt: OBSERVED_AT,
+        child: {
+          handle: {
+            idKind: 'thread_id',
+            id: 'sess_subagent_agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
+            runId: 'call_d8cb7e9e116f42e78091bc78'
+          },
+          kind: 'agent',
+          residency: 'background',
+          state: 'idle',
+          name: 'Read probe file first line',
+          agentType: 'general-purpose',
+          stoppable: false
+        }
+      },
+      {
         type: 'ended',
         observedAt: OBSERVED_AT,
         handle: {
@@ -185,6 +240,23 @@ describe('foldZcodeSubagentRoster', () => {
           runId: 'call_d8cb7e9e116f42e78091bc78'
         },
         outcome: 'failed'
+      },
+      {
+        type: 'live',
+        observedAt: OBSERVED_AT,
+        child: {
+          handle: {
+            idKind: 'thread_id',
+            id: 'sess_subagent_agent_9f8a1c2b-0000-4e8c-aac1-33c75b9ccc99',
+            runId: 'call_aa11bb22cc33dd44ee55ff66'
+          },
+          kind: 'agent',
+          residency: 'background',
+          state: 'idle',
+          name: 'Read probe file first line',
+          agentType: 'general-purpose',
+          stoppable: false
+        }
       },
       {
         type: 'ended',
