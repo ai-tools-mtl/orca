@@ -18,14 +18,16 @@
 // SC3's retry letter is ORCA'S OWN BOUNDED POLICY, recorded per 07-RESEARCH Pitfall P1 —
 // "Retry-After honoured up to 1 s" exists in no on-disk port source, and neither port source
 // inline-retries (the first-party client issues with a single attempt per pass; its only two
-// attempts are the zai business-JWT 401 recovery, dead code on this route per A6). The bounded
-// policy: at most two exchange passes per ensure() call; a second pass runs ONLY on a transient
-// class (network / timeout / 429 / 5xx) and only on the cold path — a transient on the refresh
-// path serves the still-valid cached token and defers (the port's own posture, no retry);
-// a Retry-After header on a 429/5xx reply is honoured only when it names at most 1 s (that delay
-// bounds the second pass); longer values are not honoured and the reply falls into the
-// deferred/coded posture. Every element is bounded: at most one extra pass, at most 1 s extra
-// latency.
+// attempts are the zai business-JWT 401 recovery, dead code on this route per A6). The reading
+// was settled by 07-01's checkpoint decision (default option-letter): implement the roadmap
+// letter verbatim as Orca's own bounded policy. The bounded policy: at most two exchange passes
+// per ensure() call; a second pass runs ONLY on a transient class (network / timeout / 429 /
+// 5xx) and only on the cold path — a transient on the refresh path serves the still-valid
+// cached token and defers (the port's own posture, no retry); a Retry-After header on a 429/5xx
+// reply is honoured only when it names at most 1 s (that delay bounds the second pass); longer
+// values are not honoured and the reply falls into the deferred/coded posture. Every element is
+// bounded: at most one extra pass, at most 1 s extra latency. The divergence from both port
+// sources is deliberate and recorded here.
 import { createHash } from 'node:crypto'
 import type { ZcodePlanSite } from '../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 import {
@@ -72,15 +74,12 @@ export type ZcodeDesktopExchangeDeps = {
   onConstruct?: () => void
 }
 
+type ZcodeIssuedToken = { token: string; apiKeyId: string; fingerprint: string; expiresAt: number }
+
 type ZcodeExchangeSession = {
   loginFingerprint: string
   keyLocation: ZcodeKeyLocation | null
-  value: {
-    token: string
-    apiKeyId: string
-    fingerprint: string
-    expiresAt: number
-  } | null
+  value: ZcodeIssuedToken | null
   refreshAt: number | null
   pending: Promise<ZcodeDesktopExchangeOutcome> | null
 }
@@ -200,31 +199,42 @@ async function runExchange(
   startedAt: number
 ): Promise<ZcodeDesktopExchangeOutcome> {
   let attempts = 1
+  const finish = (outcome: ZcodeDesktopExchangeOutcome): ZcodeDesktopExchangeOutcome => {
+    logExchange(attempts, outcome.status === 'ok' ? 'ok' : outcome.code)
+    return outcome
+  }
   for (;;) {
     const result = await exchangeAttempt(deps, session, loginToken, startedAt)
     if (result.kind !== 'transient') {
-      return result.kind === 'ok' ? result.outcome : { status: 'failed', code: result.code }
+      return finish(result.kind === 'ok' ? result.outcome : { status: 'failed', code: result.code })
     }
     const served = serveCachedOnTransient(deps, session)
     if (served !== null) {
+      logExchange(attempts, 'project_token_refresh_deferred')
       return served
     }
     const code = projectZcodeExchangeCode(result.failure)
     if (attempts >= MAX_EXCHANGE_PASSES) {
-      return { status: 'failed', code }
+      return finish({ status: 'failed', code })
     }
     const retryAfterMs =
       result.failure.transient && result.failure.kind === 'http'
         ? result.failure.retryAfterMs
         : null
     if (retryAfterMs !== null && retryAfterMs > RETRY_AFTER_HONOUR_MAX_MS) {
-      return { status: 'failed', code }
+      return finish({ status: 'failed', code })
     }
     attempts += 1
     if (retryAfterMs !== null && retryAfterMs > 0) {
       await exchangeDelay(retryAfterMs)
     }
   }
+}
+
+// One log line per exchange: attempt count and code fields only — never credential material
+// (SC3's attempt-count clause).
+function logExchange(attempts: number, code: string): void {
+  console.info('[zcode] desktop login exchange', { attempts, code })
 }
 
 type ZcodePassResult =
@@ -268,10 +278,8 @@ async function exchangeAttempt(
   const now = deps.now ?? Date.now
   const validated = validateZcodeAccessTokenReply(issued.value, startedAt, now())
   if (!validated.ok) {
-    return {
-      kind: 'coded',
-      code: validated.disabled ? 'project_token_disabled' : 'project_token_invalid_response'
-    }
+    const code = validated.disabled ? 'project_token_disabled' : 'project_token_invalid_response'
+    return { kind: 'coded', code }
   }
   const jitter = Math.max(0, Math.min(1, (deps.random ?? Math.random)())) * REFRESH_JITTER_MS
   const refreshAt = validated.expiresAt - REFRESH_LEAD_MS - jitter
@@ -340,10 +348,7 @@ function serveCachedOnTransient(
   return servedOutcome(value, refreshAt)
 }
 
-function servedOutcome(
-  value: NonNullable<ZcodeExchangeSession['value']>,
-  refreshAt: number
-): ZcodeDesktopExchangeOutcome {
+function servedOutcome(value: ZcodeIssuedToken, refreshAt: number): ZcodeDesktopExchangeOutcome {
   return {
     status: 'ok',
     token: value.token,
