@@ -32,7 +32,8 @@ function endedOutcome(status: ZcodeSubagentEndedRow['status']): ZcodeSubagentTer
       return 'cancelled'
     case 'lost':
       return 'unknown'
-    default:
+    case 'success':
+    case undefined:
       return 'succeeded'
   }
 }

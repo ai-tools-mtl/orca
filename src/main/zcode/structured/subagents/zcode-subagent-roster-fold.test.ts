@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { foldZcodeSubagentRoster } from './zcode-subagent-roster-fold'
-import type { ZcodeSubagentRosterReply } from './zcode-subagent-roster'
+import type {
+  ZcodeSubagentEndedRow,
+  ZcodeSubagentRosterReply,
+  ZcodeSubagentRunningRow
+} from './zcode-subagent-roster'
 
 // The phase's one committed test (D-04): this fold is a codec, so its fixtures hand-copy 03-02's
 // frames of record (.planning/phases/03-subagent-roster-rows/frames/) and every expectation is a
@@ -10,92 +14,62 @@ import type { ZcodeSubagentRosterReply } from './zcode-subagent-roster'
 const OBSERVED_AT = 1796492400000
 
 // frames/20-subagent-rows.jsonl reply id 12 (t=23682): the live row of record, verbatim.
+const LIVE_EXPLORE_ROW: ZcodeSubagentRunningRow = {
+  childSessionId: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
+  agentId: 'agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
+  toolCallId: 'call_59ed273a961d456f98950f64',
+  subagentType: 'Explore',
+  title: 'Read probe file first line',
+  startedAt: 1796492269922,
+  status: 'running'
+}
+
 const LIVE_EXPLORE_REPLY: ZcodeSubagentRosterReply = {
   revision: 2,
   childSessionIds: ['sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b'],
-  running: [
-    {
-      childSessionId: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
-      agentId: 'agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
-      toolCallId: 'call_59ed273a961d456f98950f64',
-      subagentType: 'Explore',
-      title: 'Read probe file first line',
-      startedAt: 1796492269922,
-      status: 'running'
-    }
-  ],
+  running: [LIVE_EXPLORE_ROW],
   ended: { total: 0, items: [] }
 }
 
 // frames/20-subagent-rows.jsonl reply id 14 (t=28793): the ended success row of record, verbatim.
-const ENDED_SUCCESS_REPLY: ZcodeSubagentRosterReply = {
-  revision: 3,
-  childSessionIds: ['sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b'],
-  running: [],
-  ended: {
-    total: 1,
-    items: [
-      {
-        childSessionId: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
-        agentId: 'agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
-        toolCallId: 'call_59ed273a961d456f98950f64',
-        subagentType: 'Explore',
-        title: 'Read probe file first line',
-        startedAt: 1796492269922,
-        status: 'success',
-        summary:
-          'First line: probe-child-notes line one: the child reads this file and reports it.',
-        endedAt: 1796492276748
-      }
-    ]
-  }
+const ENDED_SUCCESS_ROW: ZcodeSubagentEndedRow = {
+  childSessionId: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
+  agentId: 'agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
+  toolCallId: 'call_59ed273a961d456f98950f64',
+  subagentType: 'Explore',
+  title: 'Read probe file first line',
+  startedAt: 1796492269922,
+  status: 'success',
+  summary: 'First line: probe-child-notes line one: the child reads this file and reports it.',
+  endedAt: 1796492276748
 }
 
 // frames/30-resume-replay.jsonl reply id 3 (t=51763): the sweep-shape lost row of record, verbatim.
-const ENDED_LOST_REPLY: ZcodeSubagentRosterReply = {
-  revision: 0,
-  childSessionIds: ['sess_subagent_agent_1d82cb1b-d3fb-4290-88c3-d81511a4e9aa'],
-  running: [],
-  ended: {
-    total: 1,
-    items: [
-      {
-        childSessionId: 'sess_subagent_agent_1d82cb1b-d3fb-4290-88c3-d81511a4e9aa',
-        agentId: 'agent_1d82cb1b-d3fb-4290-88c3-d81511a4e9aa',
-        toolCallId: 'call_9d98a0f574cb4464a954ad40',
-        subagentType: 'general-purpose',
-        title: 'Read probe file first line',
-        startedAt: 1796492710181,
-        status: 'lost',
-        endedAt: 1796492711323
-      }
-    ]
-  }
+const ENDED_LOST_ROW: ZcodeSubagentEndedRow = {
+  childSessionId: 'sess_subagent_agent_1d82cb1b-d3fb-4290-88c3-d81511a4e9aa',
+  agentId: 'agent_1d82cb1b-d3fb-4290-88c3-d81511a4e9aa',
+  toolCallId: 'call_9d98a0f574cb4464a954ad40',
+  subagentType: 'general-purpose',
+  title: 'Read probe file first line',
+  startedAt: 1796492710181,
+  status: 'lost',
+  endedAt: 1796492711323
 }
 
 // The live-status family (running/waiting/blocked) and the failed/cancelled terminals are the
 // wire's recorded vocabulary (PROBES 20; the 03-01 types); rows model the frame row shape.
+const WAITING_ROW: ZcodeSubagentRunningRow = { ...LIVE_EXPLORE_ROW, status: 'waiting' }
+const BLOCKED_ROW: ZcodeSubagentRunningRow = {
+  childSessionId: 'sess_subagent_agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
+  agentId: 'agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
+  toolCallId: 'call_d8cb7e9e116f42e78091bc78',
+  subagentType: 'general-purpose',
+  title: 'Read probe file first line',
+  startedAt: 1796492710181,
+  status: 'blocked'
+}
 const WAITING_AND_BLOCKED_REPLY: ZcodeSubagentRosterReply = {
-  running: [
-    {
-      childSessionId: 'sess_subagent_agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
-      agentId: 'agent_07e37ed1-be56-4c05-9bb4-a12aade1d50b',
-      toolCallId: 'call_59ed273a961d456f98950f64',
-      subagentType: 'Explore',
-      title: 'Read probe file first line',
-      startedAt: 1796492269922,
-      status: 'waiting'
-    },
-    {
-      childSessionId: 'sess_subagent_agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
-      agentId: 'agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
-      toolCallId: 'call_d8cb7e9e116f42e78091bc78',
-      subagentType: 'general-purpose',
-      title: 'Read probe file first line',
-      startedAt: 1796492710181,
-      status: 'blocked'
-    }
-  ],
+  running: [WAITING_ROW, BLOCKED_ROW],
   ended: { total: 0, items: [] }
 }
 
@@ -148,8 +122,8 @@ describe('foldZcodeSubagentRoster', () => {
         ended: {
           total: 4,
           items: [
-            ENDED_SUCCESS_REPLY.ended?.items?.[0],
-            ENDED_LOST_REPLY.ended?.items?.[0],
+            ENDED_SUCCESS_ROW,
+            ENDED_LOST_ROW,
             {
               childSessionId: 'sess_subagent_agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
               agentId: 'agent_106b2e0d-2e97-4e8c-aac1-33c75b9ccc54',
@@ -268,9 +242,9 @@ describe('foldZcodeSubagentRoster', () => {
     const evidence = foldZcodeSubagentRoster(
       {
         running: [
-          WAITING_AND_BLOCKED_REPLY.running?.[0],
+          WAITING_ROW,
           {
-            ...WAITING_AND_BLOCKED_REPLY.running?.[0],
+            ...WAITING_ROW,
             childSessionId: 'sess_subagent_agent_22222222-2222-4c05-9bb4-a12aade1d50b'
           }
         ],
