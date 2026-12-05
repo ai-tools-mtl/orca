@@ -61,31 +61,52 @@ export function zcodePlanProviderId(site: ZcodePlanSite): string {
   return ZCODE_PLAN_PROVIDER_IDS[site]
 }
 
-/** The credentials a zcode chat can present, Orca's own plan key first. */
-export async function resolveZcodeChatCredentials(
+/** The Desktop-login exchange's coded refusal for the session layer's one say-so row (D-02):
+ *  reason names only — no credential material or upstream text ever rides it. */
+export type ZcodeChatExchangeRefusal = 'exchange-key-missing' | 'exchange-failed'
+
+export type ZcodeChatCredentialOutcome = {
+  credentials: ZcodeChatCredentials | null
+  exchangeRefusal: ZcodeChatExchangeRefusal | null
+}
+
+/** The credential resolve's full outcome: the credentials the stored-first arm order produced,
+ *  plus the coded exchange refusal when the Desktop-login exchange failed, so the session layer
+ *  can say so without re-running the exchange. */
+export async function resolveZcodeChatCredentialOutcome(
   source: ZcodeChatAccountSource = {}
-): Promise<ZcodeChatCredentials | null> {
+): Promise<ZcodeChatCredentialOutcome> {
   const apiKey = await readZcodePlanApiKeyOrNull()
   if (apiKey && source.site) {
-    return { site: source.site, apiKey, providerId: zcodePlanProviderId(source.site) }
+    return {
+      credentials: { site: source.site, apiKey, providerId: zcodePlanProviderId(source.site) },
+      exchangeRefusal: null
+    }
   }
   const v2 = readZcodeV2PlanCredential(localZcodeCredentialHost())
   // An explicit settings site is the connected plan; a v2 credential for the other family would
   // entitle a plan the user did not select, so it only serves as the default.
   if (v2.status === 'ok' && (!source.site || siteOfBaseUrl(v2.baseUrl) === source.site)) {
     return {
-      site: siteOfBaseUrl(v2.baseUrl),
-      apiKey: v2.apiKey,
-      providerId: providerIdOfBaseUrl(v2.baseUrl)
+      credentials: {
+        site: siteOfBaseUrl(v2.baseUrl),
+        apiKey: v2.apiKey,
+        providerId: providerIdOfBaseUrl(v2.baseUrl)
+      },
+      exchangeRefusal: null
     }
   }
   if (apiKey) {
     // A stored key without a named site keeps the mainland default the settings UI uses.
     const site: ZcodePlanSite = source.site ?? 'bigmodel'
-    return { site, apiKey, providerId: zcodePlanProviderId(site) }
+    return {
+      credentials: { site, apiKey, providerId: zcodePlanProviderId(site) },
+      exchangeRefusal: null
+    }
   }
-  // The Desktop-login exchange arm — last, behind the ship-off switch. Every coded failure
-  // falls through to null exactly as before the arm existed; only a resolved token returns.
+  // The Desktop-login exchange arm — last, behind the ship-off switch. A resolved token returns;
+  // every coded failure falls through to null exactly as before the arm existed, with the coded
+  // refusal riding the outcome (D-02: Orca says so once, through the session's armed lane).
   if (source.exchangeEnabled === true) {
     const login = await resolveZcodeDesktopLoginToken({
       site: source.site ?? 'bigmodel',
@@ -96,14 +117,31 @@ export async function resolveZcodeChatCredentials(
       const exchanged = await ensureZcodeDesktopExchangeToken(login.token)
       if (exchanged.status === 'ok') {
         return {
-          site: login.site,
-          apiKey: exchanged.token,
-          providerId: zcodePlanProviderId(login.site)
+          credentials: {
+            site: login.site,
+            apiKey: exchanged.token,
+            providerId: zcodePlanProviderId(login.site)
+          },
+          exchangeRefusal: null
         }
+      }
+      return {
+        credentials: null,
+        exchangeRefusal:
+          exchanged.code === 'project_token_key_missing'
+            ? 'exchange-key-missing'
+            : 'exchange-failed'
       }
     }
   }
-  return null
+  return { credentials: null, exchangeRefusal: null }
+}
+
+/** The credentials a zcode chat can present, Orca's own plan key first. */
+export async function resolveZcodeChatCredentials(
+  source: ZcodeChatAccountSource = {}
+): Promise<ZcodeChatCredentials | null> {
+  return (await resolveZcodeChatCredentialOutcome(source)).credentials
 }
 
 // The builtin coding-plan rule's mode: the connection kind a Desktop selection must equal for

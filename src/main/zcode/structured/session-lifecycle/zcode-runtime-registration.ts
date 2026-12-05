@@ -11,7 +11,10 @@ import { ZcodeAtRestCommandCatalog } from '../catalog/zcode-at-rest-commands'
 import { ZcodeNamingRuns } from '../naming/zcode-naming-run'
 import { zcodeStructuredLaunchPart } from '../launch/zcode-structured-launch-resolution'
 import { ZCODE_STRUCTURED_AGENT } from '../launch/zcode-structured-agent-definition'
-import { resolveZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import {
+  resolveZcodeChatCredentialOutcome,
+  resolveZcodeChatCredentials
+} from '../credentials/zcode-chat-credentials'
 
 /** The runtime registration's zcode adapter: one app-server child per chat, PR-owned wiring. */
 export function createZcodeAdapter(
@@ -45,6 +48,13 @@ export function createZcodeAdapter(
     ),
     resolveChatCredentials: () =>
       resolveZcodeChatCredentials({
+        site: deps.resolveZcodeChatPlanSite?.(),
+        exchangeEnabled: deps.resolveZcodeDesktopLoginExchangeEnabled?.() === true
+      }),
+    // The chat-open resolve rides the outcome form so a coded exchange refusal threads to the
+    // session's one say-so row; naming and forks keep the silent wrapper above.
+    resolveChatCredentialOutcome: () =>
+      resolveZcodeChatCredentialOutcome({
         site: deps.resolveZcodeChatPlanSite?.(),
         exchangeEnabled: deps.resolveZcodeDesktopLoginExchangeEnabled?.() === true
       }),

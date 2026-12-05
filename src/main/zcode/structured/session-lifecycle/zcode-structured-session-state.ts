@@ -14,7 +14,11 @@ import type { StructuredLaunchRequest } from '../../../runtime/agent-session/lau
 import type { StructuredAgentCommandSettings } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import type { ReadOnlySessionMode } from '../../../bots/bot-look-around-policy'
 import type { ZcodeSessionMcpServer } from '../../../bots/bot-tools-zcode'
-import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import type {
+  ZcodeChatCredentialOutcome,
+  ZcodeChatCredentials,
+  ZcodeChatExchangeRefusal
+} from '../credentials/zcode-chat-credentials'
 import type { ZcodeNamingRuns } from '../naming/zcode-naming-run'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
 
@@ -82,6 +86,10 @@ export type ZcodeStructuredSessionDeps = {
   resumeSessionId: string | null
   /** Orca's plan credentials for the account push and runtime-header asks, read at start. */
   credentials: ZcodeChatCredentials | null
+  /** The Desktop-login exchange's coded refusal when this start's resolve failed there; the
+   *  open captures it once credentials are null and its one say-so row publishes through the
+   *  armed sieve. Reason names only — never credential material. */
+  exchangeRefusal?: ZcodeChatExchangeRefusal | null
   forceClose: (sessionId: string, reason: string) => void
   onSettled: (settlement: ZcodeSendSettlement) => void
 }
@@ -100,6 +108,9 @@ export type ZcodeStructuredSessionAdapterDeps = {
   logger?: StructuredAgentSessionLogger
   /** The plan credentials runtime-header asks are answered with; null declines them. */
   resolveChatCredentials: () => Promise<ZcodeChatCredentials | null>
+  /** The chat-open resolve's outcome form: carries the coded exchange refusal beside the
+   *  credentials so the session can say so once. Naming and fork paths keep the silent wrapper. */
+  resolveChatCredentialOutcome?: () => Promise<ZcodeChatCredentialOutcome>
   readProcessStartTime?: (pid: number) => Promise<number | null>
   mintLinkId?: () => string
   mintAcquisitionGeneration?: () => string
