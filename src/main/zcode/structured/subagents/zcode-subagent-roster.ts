@@ -157,7 +157,14 @@ export function createZcodeSubagentRoster(deps: ZcodeSubagentRosterDeps): ZcodeS
             })
             return null
           }
-          throw error
+          // Any other failure must not fail the trigger's caller, but it may not vanish
+          // unobserved either: one quiet warn, then swallow at the call site.
+          deps.log?.warn('zcode subagent roster read failed', {
+            scope: 'zcode-subagent-roster',
+            sessionId,
+            error
+          })
+          return null
         })
       if (reply === null) {
         // Unsupported (remembered for the capability cache's 30-minute retry window) or refused:
