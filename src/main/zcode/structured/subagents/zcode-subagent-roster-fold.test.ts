@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ZcodeSubagentLinkage, type ZcodeSpawnChainOwnerOf } from './zcode-subagent-linkage'
 import { foldZcodeSubagentRoster } from './zcode-subagent-roster-fold'
 import type {
   ZcodeSubagentEndedRow,
@@ -703,5 +704,151 @@ describe('foldZcodeSubagentRoster', () => {
       lastMessage:
         'First line: `probe-child-notes line one: the child reads this file and reports it.`'
     })
+  })
+})
+
+// frames/10-parent-stream.jsonl (04-01's capture of record): the binding vocabulary verbatim. The
+// direct-child arm hand-copies the REAL frames; the grandchild/cycle arms extend that vocabulary
+// synthetically — 04-01's verdict of record is nested-spawn-not-achievable (no Agent tool in the
+// child toolset; one nesting level is this runtime's max), so the refused depth stays the
+// recorded register-6/K6 finding, never invented.
+const CHILD_SESSION = 'sess_subagent_agent_a8e4d068-0820-472c-9b7b-805d4f0de99e'
+const SPAWN_CALL = 'call_9cd9d5bc03d74e65aff426b4'
+const CHILD_READ_CALL = 'call_140fa548ca5548bf9c286229'
+const GC_SESSION = 'sess_subagent_agent_1a2b3c4d-0000-4c05-9bb4-a12aade1d50b'
+const GC_READ_CALL = 'call_aa11bb22cc33dd44ee55ff77'
+const GC_SPAWN_CALL = 'call_bb22cc33dd44ee55ff66aa11'
+const CYCLE_A = 'sess_subagent_agent_2b3c4d5e-1111-4c05-9bb4-a12aade1d50b'
+const CYCLE_A_AGENT = 'agent_2b3c4d5e-1111-4c05-9bb4-a12aade1d50b'
+const CYCLE_B = 'sess_subagent_agent_3c4d5e6f-2222-4c05-9bb4-a12aade1d50b'
+const CYCLE_B_AGENT = 'agent_3c4d5e6f-2222-4c05-9bb4-a12aade1d50b'
+const CYCLE_CALL_X = 'call_cc33dd44ee55ff66aa11bb22'
+const CYCLE_CALL_Y = 'call_dd44ee55ff66aa11bb22cc33'
+
+// t=26151: the child's own mirrored tool call, verbatim shape (one parentToolCallId per child).
+const FRAME = {
+  source: 'subagent',
+  agentId: 'agent_a8e4d068-0820-472c-9b7b-805d4f0de99e',
+  childSessionId: CHILD_SESSION,
+  childToolCallId: CHILD_READ_CALL,
+  parentToolCallId: SPAWN_CALL,
+  toolName: 'Read',
+  agentType: 'general-purpose',
+  background: true,
+  kind: 'started',
+  description: 'Read probe file first line'
+}
+// Positional mirror of a child tool call; toolName 'Agent' marks the session's own spawn call,
+// an empty call id models the announcement frame's absent childToolCallId.
+const childFrame = (
+  session: string,
+  agentId: string,
+  call: string,
+  parent: string,
+  toolName?: string
+) => ({
+  ...FRAME,
+  agentId,
+  childSessionId: session,
+  childToolCallId: call,
+  parentToolCallId: parent,
+  ...(toolName ? { toolName } : {})
+})
+const runningRow = (
+  childSessionId: string,
+  toolCallId: string,
+  parentToolCallId?: string
+): ZcodeSubagentRunningRow => ({ childSessionId, toolCallId, parentToolCallId, status: 'running' })
+// The 04-01 running row of record (reply id 12): its toolCallId IS its spawn call (O5).
+const DIRECT_CHILD_ROW: ZcodeSubagentRunningRow = {
+  childSessionId: CHILD_SESSION,
+  agentId: 'agent_a8e4d068-0820-472c-9b7b-805d4f0de99e',
+  toolCallId: SPAWN_CALL,
+  subagentType: 'general-purpose',
+  title: 'Read probe file first line',
+  status: 'running'
+}
+const GRANDCHILD_ROW: ZcodeSubagentEndedRow = {
+  childSessionId: GC_SESSION,
+  agentId: 'agent_1a2b3c4d-0000-4c05-9bb4-a12aade1d50b',
+  toolCallId: GC_SPAWN_CALL,
+  summary: 'First line: probe-child-notes line one: the child reads this file and reports it.',
+  status: 'success',
+  endedAt: 1796509940123
+}
+const FOLD_WITH = (ownerOf: ZcodeSpawnChainOwnerOf, reply: ZcodeSubagentRosterReply) =>
+  foldZcodeSubagentRoster(reply, OBSERVED_AT, ownerOf)
+const CYCLE_ROWS = [runningRow(CYCLE_A, CYCLE_CALL_X), runningRow(CYCLE_B, CYCLE_CALL_Y)]
+
+describe('foldZcodeSubagentRoster nesting (ownerId, 04-03)', () => {
+  it('stamps a grandchild row with the spawner child session id its parent reference resolves to — live row and ended pair alike', () => {
+    const linkage = new ZcodeSubagentLinkage()
+    linkage.observe(childFrame(CHILD_SESSION, FRAME.agentId, GC_SPAWN_CALL, SPAWN_CALL, 'Agent'))
+    linkage.observe(
+      childFrame(GC_SESSION, GRANDCHILD_ROW.agentId ?? '', GC_READ_CALL, GC_SPAWN_CALL)
+    )
+    const evidence = FOLD_WITH(linkage.ownerOf, {
+      running: [DIRECT_CHILD_ROW, { ...GRANDCHILD_ROW, status: 'running' }],
+      ended: { total: 1, items: [GRANDCHILD_ROW] }
+    })
+    // The child row stays flat: its spawn call belongs to the parent session itself.
+    expect(evidence[0]).toMatchObject({ type: 'live', child: { handle: { id: CHILD_SESSION } } })
+    expect(evidence[0]).not.toMatchObject({ child: { ownerId: expect.anything() } })
+    // ownerId is the spawner's child session id, on the live row and the ended pair alike.
+    expect(evidence[1]).toMatchObject({ child: { handle: { id: GC_SESSION } } })
+    expect(evidence[1]).toMatchObject({ child: { ownerId: CHILD_SESSION } })
+    expect(evidence[2]).toMatchObject({
+      child: { handle: { id: GC_SESSION }, ownerId: CHILD_SESSION }
+    })
+    expect(evidence[2]).toMatchObject({ child: { state: 'idle' } })
+    expect(evidence[3]).toEqual({
+      type: 'ended',
+      observedAt: OBSERVED_AT,
+      handle: { idKind: 'thread_id', id: GC_SESSION, runId: GC_SPAWN_CALL },
+      outcome: 'succeeded',
+      lastMessage: GRANDCHILD_ROW.summary
+    })
+  })
+
+  it('keeps the direct child of record flat — its spawn call belongs to the parent session itself', () => {
+    const linkage = new ZcodeSubagentLinkage()
+    linkage.observe(FRAME)
+    // t=22804: the spawn announcement binds the child-identity set with no tool call.
+    linkage.observe(childFrame(CHILD_SESSION, FRAME.agentId, '', SPAWN_CALL))
+    const evidence = FOLD_WITH(linkage.ownerOf, { running: [DIRECT_CHILD_ROW] })
+    // Root rows never gain a phantom owner: every binding resolves to the parent's own call.
+    expect(evidence).toHaveLength(1)
+    expect(evidence[0]).toMatchObject({
+      child: {
+        handle: { idKind: 'thread_id', id: CHILD_SESSION, runId: SPAWN_CALL },
+        kind: 'agent',
+        residency: 'background',
+        state: 'working',
+        name: 'Read probe file first line',
+        agentType: 'general-purpose',
+        stoppable: false
+      }
+    })
+    expect(evidence[0]).not.toMatchObject({ child: { ownerId: expect.anything() } })
+  })
+
+  it('stays flat when a row parent reference names a call no frame ever bound', () => {
+    const evidence = FOLD_WITH(new ZcodeSubagentLinkage().ownerOf, {
+      running: [runningRow(GC_SESSION, GC_READ_CALL, GC_SPAWN_CALL)]
+    })
+    // Unresolved identity never becomes a guessed attribution (the explicit V4-row shape, D-05).
+    expect(evidence[0]).not.toMatchObject({ child: { ownerId: expect.anything() } })
+    expect(evidence[0]).toMatchObject({ child: { handle: { id: GC_SESSION } } })
+  })
+
+  it('ends a cyclic registry at the named depth cap with the last resolvable owner — no loop, no throw', () => {
+    const linkage = new ZcodeSubagentLinkage()
+    // Each frame binds its session's spawn call AND names its own Agent call — a two-node cycle.
+    linkage.observe(childFrame(CYCLE_A, CYCLE_A_AGENT, CYCLE_CALL_X, CYCLE_CALL_Y, 'Agent'))
+    linkage.observe(childFrame(CYCLE_B, CYCLE_B_AGENT, CYCLE_CALL_Y, CYCLE_CALL_X, 'Agent'))
+    const evidence = FOLD_WITH(linkage.ownerOf, { running: CYCLE_ROWS })
+    // The walk ends with the last resolvable owner, never the row itself.
+    expect(evidence[0]).toMatchObject({ child: { handle: { id: CYCLE_A }, ownerId: CYCLE_B } })
+    expect(evidence[1]).toMatchObject({ child: { handle: { id: CYCLE_B }, ownerId: CYCLE_A } })
   })
 })

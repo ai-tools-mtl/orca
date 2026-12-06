@@ -4,6 +4,7 @@
 // codec (D-04); the mapping semantics reuse HighCWu's.
 
 import type { AgentChildWorkEvidence } from '../../../../shared/agent-status/child-work/agent-status-child-work-evidence'
+import type { ZcodeSpawnChainOwnerOf } from './zcode-subagent-linkage'
 import type {
   ZcodeSubagentEndedRow,
   ZcodeSubagentRosterReply,
@@ -39,16 +40,36 @@ function endedOutcome(status: ZcodeSubagentEndedRow['status']): ZcodeSubagentTer
   }
 }
 
-/** Maps the roster's enumerated field allowlist only; a row without its child session id is skipped. */
+/** Maps the roster's enumerated field allowlist only; a row without its child session id is skipped.
+ *  The optional spawn-chain walk (the shared linkage's `ownerOf`) stamps `ownerId` on the live
+ *  observation — and the ended pair's idle observation — only when it resolves a different child
+ *  session id; every other row lands flat (never a guessed parent, D-05/register 6). */
 export function foldZcodeSubagentRoster(
   reply: ZcodeSubagentRosterReply,
-  observedAt: number
+  observedAt: number,
+  ownerOf?: ZcodeSpawnChainOwnerOf
 ): AgentChildWorkEvidence[] {
+  const rosterIds = new Set<string>()
+  for (const row of [...(reply.running ?? []), ...(reply.ended?.items ?? [])]) {
+    if (row.childSessionId) {
+      rosterIds.add(row.childSessionId)
+    }
+  }
+  // T-04-08: a stamped owner must be a child the roster itself reported as a row and never the
+  // row itself — a fabricated or self-referential id resolves to no owner and the row stays flat.
+  const ownerIdFor = (row: ZcodeSubagentRunningRow | ZcodeSubagentEndedRow): string | undefined => {
+    const owner =
+      row.childSessionId && ownerOf ? ownerOf(row.childSessionId, row.parentToolCallId) : null
+    return owner !== null && owner !== row.childSessionId && rosterIds.has(owner)
+      ? owner
+      : undefined
+  }
   const evidence: AgentChildWorkEvidence[] = []
   for (const row of reply.running ?? []) {
     if (!row.childSessionId) {
       continue
     }
+    const ownerId = ownerIdFor(row)
     evidence.push({
       type: 'live',
       observedAt,
@@ -64,6 +85,7 @@ export function foldZcodeSubagentRoster(
         ...(row.title ? { name: row.title } : {}),
         ...(row.summary ? { description: row.summary } : {}),
         ...(row.subagentType ? { agentType: row.subagentType } : {}),
+        ...(ownerId ? { ownerId } : {}),
         stoppable: false
       }
     })
@@ -72,6 +94,7 @@ export function foldZcodeSubagentRoster(
     if (!row.childSessionId) {
       continue
     }
+    const ownerId = ownerIdFor(row)
     const facts = {
       handle: {
         idKind: 'thread_id' as const,
@@ -82,7 +105,8 @@ export function foldZcodeSubagentRoster(
       residency: 'background' as const,
       ...(row.title ? { name: row.title } : {}),
       ...(row.summary ? { description: row.summary } : {}),
-      ...(row.subagentType ? { agentType: row.subagentType } : {})
+      ...(row.subagentType ? { agentType: row.subagentType } : {}),
+      ...(ownerId ? { ownerId } : {})
     }
     // The host's admission creates records from live evidence only, so an ended row lands as its
     // own idle observation (the facts the roster carries) and its ending settles that record —
