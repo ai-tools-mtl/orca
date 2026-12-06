@@ -4,10 +4,8 @@ import type { AgentSessionIdleConfirmation } from '../../../native-chat/agent-se
 import type { AgentSessionSlashCommand } from '../../../../shared/agent-session/agent-session-wire'
 import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
 import type { ZcodeAppServerConnection } from '../../app-server/zcode-app-server-connection-types'
-import { ZcodeAppServerUnsupportedError } from '../../app-server/zcode-app-server-errors'
 import { createZcodeAppServerCapabilityCache } from '../../app-server/zcode-app-server-capability-cache'
 import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
-import { requestZcodeSkillCatalog } from '../catalog/zcode-skill-catalog'
 import type { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
 import { pollZcodeNoDeltaReply, zcodeNoDeltaReplyTarget } from '../timeline/zcode-no-delta-reply'
 import { ZcodeStructuredOptions } from '../options/zcode-structured-options'
@@ -18,10 +16,17 @@ import {
   type ZcodeSubagentRoster
 } from '../subagents/zcode-subagent-roster'
 import { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
+import {
+  ZCODE_STALL_BOUNDS,
+  createZcodeSessionStallWatchdog
+} from '../timeline/zcode-stall-watchdog'
 import { openZcodeSession } from './zcode-structured-session-open'
 import { answerZcodeServerRequest } from './zcode-structured-session-server-request'
 import { ZcodeRuntimeHeadersAsks } from './zcode-runtime-headers-ask'
-import type { ZcodeStructuredSessionDeps } from './zcode-structured-session-state'
+import type {
+  ZcodePendingPushRefusal,
+  ZcodeStructuredSessionDeps
+} from './zcode-structured-session-state'
 
 // One zcode app-server child serving one Orca chat. Frames arrive from the spawn handlers; the
 // handshake (runtime preferences, account push, create/resume, subscribe) happens in `open`.
@@ -41,18 +46,11 @@ export class ZcodeStructuredSession {
   declaredModels: readonly { providerId: string; modelId: string }[] = []
   /** A refused account push or a refused Desktop-login exchange, awaiting its one status row;
    *  cleared when the lane publishes it. */
-  pendingPushRefusal: {
-    reason:
-      | 'standalone-account'
-      | 'push-unsupported'
-      | 'push-failed'
-      | 'exchange-key-missing'
-      | 'exchange-failed'
-    at: number
-  } | null = null
+  pendingPushRefusal: ZcodePendingPushRefusal | null = null
   /** The turn id and routed model of the last seen headers ask, for one notice per real switch. */
   private readonly headersAsks = new ZcodeRuntimeHeadersAsks()
-  private readonly capabilities = createZcodeAppServerCapabilityCache()
+  /** The per-connection probe cache; the open-path catalog probe reads it beside the class. */
+  readonly capabilities = createZcodeAppServerCapabilityCache()
   /** The live child's `/` skills, probed once after open; undefined keeps the client catalog. */
   commands: AgentSessionSlashCommand[] | undefined = undefined
   /** A dispatch is between admission and its write; Stop and restarts treat it as held. */
@@ -67,6 +65,8 @@ export class ZcodeStructuredSession {
   private compactionTurnId: string | null = null
   /** The armed no-delta reply poll's cancel (RESL-02); held until session end tears it down. */
   private noDeltaCancel: (() => void) | null = null
+  /** The turn-scoped stall watchdog (row 24, D-03); constructed below, torn down on end/close. */
+  private readonly stallWatchdog: ReturnType<typeof createZcodeSessionStallWatchdog>
   /** Undoes the journal-backpressure → provider-reader coupling installed at open. */
   readingUnbind: (() => void) | null = null
   private readonly early: (() => void)[] = []
@@ -103,6 +103,18 @@ export class ZcodeStructuredSession {
       ownerOf: this.subagentLinkage.ownerOf,
       publish: (evidence) =>
         deps.onChildWorkEvidence?.(deps.acquire.identity.sessionId, evidence, this.sink)
+    })
+    // The stall watchdog (row 24, D-03): the real bounds inline at this construction site; the
+    // drive compresses time through the module's constructor parameters, never through host deps.
+    this.stallWatchdog = createZcodeSessionStallWatchdog({
+      bounds: ZCODE_STALL_BOUNDS,
+      now: deps.now,
+      lane: () => this.lane,
+      providerSessionId: () => this.providerSessionId,
+      request: (method, params, options) => this.connection.request(method, params, options),
+      notifyStop: (sessionId) => this.connection.notify('session/stop', { sessionId }),
+      requestTimeoutMs: () => deps.requestTimeoutMs,
+      log: deps.logger
     })
   }
 
@@ -141,6 +153,7 @@ export class ZcodeStructuredSession {
         }
         const events = lane.translator.sessionEvent(type, record?.payload, this.deps.now())
         lane.apply(events)
+        this.stallWatchdog.observe(events)
         this.armNoDeltaReply(lane, type, events)
         return
       }
@@ -296,31 +309,6 @@ export class ZcodeStructuredSession {
     this.compactionTurnId = null
   }
 
-  /** Probe the live child's skill catalog once; an unsupported method keeps the client catalog. */
-  probeCommands(): void {
-    const providerSessionId = this.providerSessionId
-    if (this.commands !== undefined || !providerSessionId) {
-      return
-    }
-    const workspace = { workspacePath: this.deps.launch.cwd, workspaceKey: this.deps.launch.cwd }
-    void this.capabilities
-      .runWithFallback(
-        'skills/referenceCatalog',
-        () =>
-          requestZcodeSkillCatalog(
-            this.connection,
-            { workspace, sessionId: providerSessionId },
-            this.deps.requestTimeoutMs
-          ),
-        async () => null,
-        (error) => error instanceof ZcodeAppServerUnsupportedError
-      )
-      .then((commands) => {
-        this.commands = commands ?? this.commands
-      })
-      .catch(() => undefined)
-  }
-
   /** Fresh idle verdict for the host's sweep: held sends and open prompts keep the child. */
   idleConfirmation(): AgentSessionIdleConfirmation {
     return this.turns.heldSends.size > 0 || this.prompts.size > 0 ? 'busy' : 'idle'
@@ -340,6 +328,7 @@ export class ZcodeStructuredSession {
 
   markEnded(observedAt: number): void {
     this.noDeltaCancel?.()
+    this.stallWatchdog.dispose()
     this.ended = true
     this.exitObservedAt = observedAt
     this.turns.end('zcode app-server exited')
@@ -351,6 +340,7 @@ export class ZcodeStructuredSession {
 
   async close(): Promise<boolean> {
     this.closeRequested = true
+    this.stallWatchdog.dispose()
     this.readingUnbind?.()
     this.readingUnbind = null
     return this.connection.close()

@@ -1,8 +1,10 @@
 import type { StructuredAgentSessionProviderOpenResult } from '../../../native-chat/agent-session-wire/startup/structured-agent-session-provider-open-contract'
 import { providerTimelineSink } from '../../../native-chat/agent-session-timeline/provider-timeline-plan'
 import { readZcodeLevelChoices } from '../catalog/zcode-model-catalog-rows'
+import { requestZcodeSkillCatalog } from '../catalog/zcode-skill-catalog'
 import { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
 import { installZcodeJournalSecretSieve } from '../../desktop/zcode-journal-secret-sieve'
+import { ZcodeAppServerUnsupportedError } from '../../app-server/zcode-app-server-errors'
 import {
   pushZcodeAccountConfig,
   readZcodeBuiltinTable
@@ -195,7 +197,7 @@ export async function openZcodeSession(
     }
   }
   session.publishOptions()
-  session.probeCommands()
+  probeChildCommands(session)
   // The open-path roster refresh: fire-and-forget — the open must never fail because a read did.
   session.subagents.refresh('open').catch(() => undefined)
   return {
@@ -259,6 +261,34 @@ function workspaceParams(session: ZcodeStructuredSession): {
   workspaceKey: string
 } {
   return { workspacePath: session.deps.launch.cwd, workspaceKey: session.deps.launch.cwd }
+}
+
+/** The open handshake's one catalog probe; an unsupported method keeps the client catalog. */
+function probeChildCommands(session: ZcodeStructuredSession): void {
+  const providerSessionId = session.providerSessionId
+  if (session.commands !== undefined || !providerSessionId) {
+    return
+  }
+  const workspace = {
+    workspacePath: session.deps.launch.cwd,
+    workspaceKey: session.deps.launch.cwd
+  }
+  void session.capabilities
+    .runWithFallback(
+      'skills/referenceCatalog',
+      () =>
+        requestZcodeSkillCatalog(
+          session.connection,
+          { workspace, sessionId: providerSessionId },
+          session.deps.requestTimeoutMs
+        ),
+      async () => null,
+      (error) => error instanceof ZcodeAppServerUnsupportedError
+    )
+    .then((commands) => {
+      session.commands = commands ?? session.commands
+    })
+    .catch(() => undefined)
 }
 
 /** Replay the subscribe snapshot's projection facts; message rows come from live replays. */
