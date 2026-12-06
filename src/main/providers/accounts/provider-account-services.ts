@@ -19,6 +19,7 @@ import { normalizeClaudeRuntimeSelection } from '../../claude-accounts/selection
 import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../shared/agent-accounts/host-system-default-usage'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { noteZcodeCatalogCredentialChange } from '../../zcode/structured/catalog/zcode-model-catalog-refresh'
 import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import { onAntigravityChatAuthChanged } from '../../antigravity/antigravity-chat-route'
 import { AntigravityChatAuthConfigSchema } from '../../../shared/agent-accounts/antigravity/antigravity-chat-auth-config'
@@ -186,6 +187,7 @@ export function createProviderAccountServices(
     // Clear quota data from the old GLM Coding Plan site before the next poll.
     if ('zcodePlanSite' in updates) {
       rateLimits.invalidateZcodeCredentialState()
+      noteZcodeCatalogCredentialChange()
       void rateLimits.refresh().catch((error: unknown) => {
         console.warn(
           '[rate-limits] Failed to refresh GLM Coding Plan usage after a settings change:',

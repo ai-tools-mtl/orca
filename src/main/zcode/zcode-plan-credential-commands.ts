@@ -13,6 +13,7 @@ import {
 } from '../credentials/saved-credential-readability'
 import { hasZcodeCliPlanCredentials } from '../rate-limits/providers/zcode/zcode-usage-credentials'
 import { refreshAfterCredentialChange } from '../ipc/accounts/credential-change-rate-limit-refresh'
+import { noteZcodeCatalogCredentialChange } from './structured/catalog/zcode-model-catalog-refresh'
 import type { RateLimitService } from '../rate-limits/service/rate-limit-service'
 import type { ZcodePlanCredentialsStatus } from '../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 
@@ -60,6 +61,7 @@ export async function saveZcodePlanApiKeyCredential(
   }
   await saveZcodePlanApiKey(key)
   refreshAfterChange(rateLimits, 'save')
+  noteZcodeCatalogCredentialChange()
   return getZcodePlanCredentialsStatus()
 }
 
@@ -68,5 +70,6 @@ export async function clearZcodePlanApiKeyCredential(
 ): Promise<ZcodePlanCredentialsStatus> {
   await clearZcodePlanApiKey()
   refreshAfterChange(rateLimits, 'clear')
+  noteZcodeCatalogCredentialChange()
   return getZcodePlanCredentialsStatus()
 }

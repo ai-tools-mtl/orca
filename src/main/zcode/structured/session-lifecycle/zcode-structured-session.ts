@@ -20,6 +20,7 @@ import {
   ZCODE_STALL_BOUNDS,
   createZcodeSessionStallWatchdog
 } from '../timeline/zcode-stall-watchdog'
+import { createZcodeSessionCatalogRefresh } from '../catalog/zcode-model-catalog-refresh'
 import { openZcodeSession } from './zcode-structured-session-open'
 import { answerZcodeServerRequest } from './zcode-structured-session-server-request'
 import { ZcodeRuntimeHeadersAsks } from './zcode-runtime-headers-ask'
@@ -67,6 +68,8 @@ export class ZcodeStructuredSession {
   private noDeltaCancel: (() => void) | null = null
   /** The turn-scoped stall watchdog (row 24, D-03); constructed below, torn down on end/close. */
   private readonly stallWatchdog: ReturnType<typeof createZcodeSessionStallWatchdog>
+  /** The live catalog refresh arm (row 18, RESL-08); registered with the process coordinator. */
+  private readonly catalogRefresh: ReturnType<typeof createZcodeSessionCatalogRefresh>
   /** Undoes the journal-backpressure → provider-reader coupling installed at open. */
   readingUnbind: (() => void) | null = null
   private readonly early: (() => void)[] = []
@@ -114,6 +117,18 @@ export class ZcodeStructuredSession {
       request: (method, params, options) => this.connection.request(method, params, options),
       notifyStop: (sessionId) => this.connection.notify('session/stop', { sessionId }),
       requestTimeoutMs: () => deps.requestTimeoutMs,
+      log: deps.logger
+    })
+    // The catalog refresh arm (row 18): credential changes and providers patches merge through
+    // it; the fallback re-asserts this session's own current model via the normal write path.
+    this.catalogRefresh = createZcodeSessionCatalogRefresh({
+      connection,
+      providerSessionId: () => this.providerSessionId,
+      declaredRows: () => this.declaredModels,
+      applyRows: (rows) => this.declareModels(rows),
+      currentModel: () => this.options.modelId,
+      reassertModel: (value) => this.setOption('model', value, deps.requestTimeoutMs),
+      isClosing: () => !this.acceptsRequests(),
       log: deps.logger
     })
   }
@@ -173,6 +188,9 @@ export class ZcodeStructuredSession {
     if (patch?.model) {
       const model = readRecord(patch.model)
       this.options.adoptAvailability(model?.available, model?.current)
+      // The providers-patch arm (row 18): the patch's scopes merge into the declared rows and
+      // latch an in-flight refresh; the frame itself stays timeline noise (isNoise untouched).
+      this.catalogRefresh.onProvidersPatchFrame(model?.available)
       // Selection reports drift from what actually routes, so the switch notice reads only the
       // outgoing headers ask; this push never touches the notice's last-known model.
       this.publishOptions()
@@ -329,6 +347,7 @@ export class ZcodeStructuredSession {
   markEnded(observedAt: number): void {
     this.noDeltaCancel?.()
     this.stallWatchdog.dispose()
+    this.catalogRefresh.dispose()
     this.ended = true
     this.exitObservedAt = observedAt
     this.turns.end('zcode app-server exited')

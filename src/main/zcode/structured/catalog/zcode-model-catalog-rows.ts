@@ -59,6 +59,32 @@ export function readZcodeCatalogModelRows(
   return rows
 }
 
+/**
+ * The provider-scoped catalog merge (row 18, RESL-08; acpfront/catalogrefresh.go semantics):
+ * a reply scoped to one provider merges by provider id — entries it does not name are kept,
+ * an entry it explicitly marks unavailable is removed, newly named ids join. Pure: same
+ * inputs, same output; the inputs are never mutated.
+ */
+export function mergeZcodeCatalogModelRows(
+  current: readonly { providerId: string; modelId: string }[],
+  reply: { providerId: string; modelIds: readonly string[]; unavailableModelIds: readonly string[] }
+): { providerId: string; modelId: string }[] {
+  const named = new Set(reply.modelIds)
+  const unavailable = new Set(reply.unavailableModelIds)
+  const kept = current.filter(
+    (row) =>
+      row.providerId !== reply.providerId ||
+      (!unavailable.has(row.modelId) && !named.has(row.modelId))
+  )
+  const known = new Set(kept.map((row) => `${row.providerId}/${row.modelId}`))
+  const joined = reply.modelIds
+    .filter((modelId) => !unavailable.has(modelId))
+    .flatMap((modelId) =>
+      known.has(`${reply.providerId}/${modelId}`) ? [] : [{ providerId: reply.providerId, modelId }]
+    )
+  return [...kept, ...joined]
+}
+
 /** The `{value, label}` effort menu a `reasoning.levels` or `thoughtLevel.available` block carries. */
 export function readZcodeLevelChoices(levels: unknown): { value: string; label: string }[] {
   const rows = Array.isArray(levels) ? levels : []
