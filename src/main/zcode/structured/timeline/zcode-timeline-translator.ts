@@ -90,6 +90,9 @@ export class ZcodeTimelineTranslator {
     return this.attribution.inputMessageIdOf(turnKey)
   }
 
+  /** Whether the turn streamed assistant text — the no-delta reply poll's trigger read. */
+  streamedText = (turnKey: string | null): boolean => this.attribution.streamedText(turnKey)
+
   private join(turnKey: string | null): { thread: string; turn?: string } {
     return { thread: this.providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
   }
@@ -106,6 +109,7 @@ export class ZcodeTimelineTranslator {
         // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
         return this.turnStarted(payload as TurnStartedPayload, at)
       case 'model.streaming':
+        this.attribution.noteTextDelta(this.openTurnKey, payload)
         return zcodeModelStreamingEvents(payload, this.openTurnKey, this.providerSessionId)
       case 'tool.updated':
         return this.toolUpdated(payload)
@@ -334,8 +338,7 @@ function readTokenUsage(usage: unknown): AgentSessionTokenUsage | null {
   }
   const count = (value: unknown): number => (typeof value === 'number' ? value : 0)
   const gross = count(record.inputTokens)
-  const read = count(record.cacheReadTokens)
-  const write = count(record.cacheWriteTokens)
+  const [read, write] = [count(record.cacheReadTokens), count(record.cacheWriteTokens)]
   return {
     // zcode's inputTokens is cache-INCLUSIVE; Orca's excludes cache.
     inputTokens: Math.max(0, gross - read - write),
