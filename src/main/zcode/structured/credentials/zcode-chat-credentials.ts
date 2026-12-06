@@ -22,6 +22,7 @@ import {
   findBundledZcodeRuntime,
   readBundledZcodeAppVersion
 } from '../launch/zcode-runtime-resolution'
+import { noteZcodeCatalogCredentialChange } from '../catalog/zcode-model-catalog-refresh'
 import type { ZcodePlanSite } from '../../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 
 // Headless zcode app-servers have no account models until their host pushes an entitled account
@@ -116,6 +117,9 @@ export async function resolveZcodeChatCredentialOutcome(
       await wireZcodeDesktopLoginExchange()
       const exchanged = await ensureZcodeDesktopExchangeToken(login.token)
       if (exchanged.status === 'ok') {
+        // The exchange resolving for the first time is a credential change (row 18, RESL-08):
+        // invalidate the model catalog so the next refresh re-probes the account.
+        noteZcodeCatalogCredentialChange()
         return {
           credentials: {
             site: login.site,
