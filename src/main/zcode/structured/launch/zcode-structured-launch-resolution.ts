@@ -25,11 +25,7 @@ import type {
   ZcodeLaunchModel,
   ZcodeStructuredLaunch
 } from '../session-lifecycle/zcode-structured-session-state'
-import {
-  ZCODE_PLAN_PLAIN_PROVIDER_IDS,
-  ZCODE_PLAN_PROVIDER_IDS
-} from '../credentials/zcode-chat-credentials'
-import type { ZcodePlanSite } from '../../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
+import { ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID } from '../credentials/zcode-chat-credentials'
 
 export const ZCODE_APP_SERVER_ARGS = ['app-server', '--stdio'] as const
 
@@ -82,16 +78,15 @@ export function bindZcodeSavedModelToAccountProvider(
   saved: ZcodeLaunchModel,
   accountProviderId: string | null
 ): ZcodeLaunchModel {
-  const site = (Object.keys(ZCODE_PLAN_PROVIDER_IDS) as ZcodePlanSite[]).find(
-    (candidate) => ZCODE_PLAN_PROVIDER_IDS[candidate] === accountProviderId
-  )
-  const accountProvider = site ? ZCODE_PLAN_PROVIDER_IDS[site] : undefined
-  const plainProviderId = site ? ZCODE_PLAN_PLAIN_PROVIDER_IDS[site] : undefined
-  if (!accountProvider || !plainProviderId || saved.providerId !== plainProviderId) {
+  if (accountProviderId === null) {
+    return saved
+  }
+  const plainProviderId = ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID[accountProviderId]
+  if (plainProviderId === undefined || saved.providerId !== plainProviderId) {
     return saved
   }
   return {
-    providerId: accountProvider,
+    providerId: accountProviderId,
     modelId: saved.modelId,
     ...(saved.reasoningLevel ? { reasoningLevel: saved.reasoningLevel } : {})
   }
