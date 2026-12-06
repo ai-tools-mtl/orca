@@ -15,6 +15,7 @@ import { linkedSkillsSection } from '../../../native-chat/native-chat-skill-root
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import { zcodeBotMcpServers } from '../../../bots/bot-tools-zcode'
 import { zcodeStructuredLaunchArgs } from './zcode-structured-launch-args'
+import { zcodeDesktopEnvKeys } from './zcode-child-environment'
 import {
   readBundledZcodeAppVersion,
   zcodeBundledLaunch,
@@ -55,36 +56,17 @@ export function formatZcodeModelOption(model: { providerId: string; modelId: str
   return `${model.providerId}/${model.modelId}`
 }
 
-/**
- * ZCode desktop's own runtime env (ZCODE_SESSION_ID, ZCODE_BASE_URL, …) leaks into every process
- * it hosts. A chat backend that inherits them boots as a managed desktop surface — its
- * session/create schema differs and the push is refused — so a headless chat strips them all,
- * keeping only user-set overrides and the provider tables the launch adds itself.
- */
-/**
- * The ZCODE_* variables a desktop parent may legitimately hand down (its own home and the
- * credential seal); every other ZCODE_* key is stripped from the child environment.
- */
-export const ZCODE_INHERITED_ENV_KEEP = new Set(['ZCODE_HOME', 'ZCODE_CREDENTIAL_SECRET'])
-
-/**
- * The inherited desktop runtime keys a zcode child must not see. The managed spawn merges the
- * process environment beneath `launch.env` and applies `envToDelete` after that merge, so the
- * scan must cover the same base the spawn merges (process env included — an agent-resolved
- * environment may have dropped keys the child would still inherit) and keys the launch itself
- * sets must stay off this list.
- */
-export function zcodeDesktopEnvKeys(
-  environment: NodeJS.ProcessEnv,
-  launchEnv?: Readonly<Record<string, string>>
-): string[] {
-  return Object.keys({ ...process.env, ...environment }).filter(
-    (key) =>
-      key.startsWith('ZCODE_') &&
-      !ZCODE_INHERITED_ENV_KEEP.has(key) &&
-      (launchEnv === undefined || launchEnv[key] === undefined)
-  )
-}
+// The inherited-delete list and the keep set live in the closed child-environment allowlist
+// module (D-15): the four headless consumers keep their call shapes through this re-export.
+export {
+  ZCODE_CHILD_LAUNCH_PROVIDED_ENV_KEYS,
+  ZCODE_CHILD_PROXY_ENV_KEYS,
+  zcodeChildAllowlistedEnv,
+  zcodeChildEnvKeepSet,
+  zcodeChildPlatformEnvKeys,
+  zcodeConfiguredProxyEnvNames,
+  zcodeDesktopEnvKeys
+} from './zcode-child-environment'
 
 /** Derive resume identity from the durable record; zcode pins its own account home. */
 export function zcodeStructuredLaunchPart(
@@ -142,8 +124,11 @@ export function zcodeStructuredLaunchPart(
     )
     const tools = await basis.toolServers()
     const model = parseZcodeModelOption(record.options?.model ?? '')
-    const desktopEnvKeys = zcodeDesktopEnvKeys(environment, providerEnv)
-    const env = { ...environment }
+    // The session tools' additions (relay token, loopback NO_PROXY) are launch-provided: the
+    // inherited-delete list is computed over the final launch env so their names stay off it.
+    const finalEnv = withSessionMcpToolsEnv({ ...environment }, tools)
+    const desktopEnvKeys = zcodeDesktopEnvKeys(environment, { ...providerEnv, ...finalEnv })
+    const env = { ...finalEnv }
     for (const key of desktopEnvKeys) {
       delete env[key]
     }
@@ -183,7 +168,7 @@ export function zcodeStructuredLaunchPart(
         mcpServers: zcodeBotMcpServers(tools),
         readOnly: basis.readOnly
       },
-      env: withSessionMcpToolsEnv(env, tools),
+      env,
       // Clear the enclosing desktop's runtime env plus inherited scratch paths.
       inheritedEnvToDelete: [
         ...desktopEnvKeys,
