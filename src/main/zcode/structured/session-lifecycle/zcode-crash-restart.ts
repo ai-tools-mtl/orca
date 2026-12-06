@@ -9,7 +9,10 @@ import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-sessi
 // a restart (each of crashes 1-3 schedules one), the window counts ATTEMPTS — scheduled
 // restart slots — not successes (a failed attempt never frees its slot), and a crash DURING
 // a restart attempt records as a crash in the same window and re-consults the bound
-// (A-R9-2). A requested close never restarts — this machine is consulted only from the
+// (A-R9-2). The one waived re-consult is the recorded sticky admission refusal (WINDOWS
+// id 25): its session row stays deleted so the stale-session guard refuses it — the host's
+// send-path re-open owns that recovery, not this machine. A requested close never restarts
+// — this machine is consulted only from the
 // unexpected-exit arm, and close() seals it for good. The module owns no I/O: the re-launch
 // work is the callback the caller schedules; every wait here is one deferred timeout that is
 // cleared or fires once (never a repeating timer).

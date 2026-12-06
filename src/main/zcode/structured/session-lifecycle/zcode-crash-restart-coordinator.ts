@@ -52,6 +52,7 @@ export function createZcodeCrashRestartCoordinator(input: {
     // same acquire entry the host uses — dead-owner release, stop-failed handoff, retiring
     // wait; the launch (bundle-first, model binding, mount-at-launch release) and the
     // resume session id are the chat's own.
+    // The delete is undone on the failure path below for every mode the A-R9-2 re-consult owns.
     sessions.delete(sessionId)
     acquisitions.acknowledgeSessionRelease(sessionId)
     // The old claim's release crosses to the spawn admission asynchronously; a re-acquire
@@ -63,7 +64,17 @@ export function createZcodeCrashRestartCoordinator(input: {
         return
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        if (tryCount >= 2 || !message.includes('agent_session_ownership_unknown')) {
+        const ownershipRefusal = message.includes('agent_session_ownership_unknown')
+        if (tryCount >= 2 || !ownershipRefusal) {
+          // WINDOWS id 25: the sticky ownership refusal stays waived — its row stays deleted
+          // so the stale-session guard keeps refusing re-consults (no over-count, no infinite
+          // restart; the host's send-path re-open owns that recovery). Any other acquire
+          // failure re-opens the row the relaunch deleted: the re-entrant consult passes the
+          // guard, the attempt's crash records in the same window (A-R9-2) and the window's
+          // bound still ends it.
+          if (!ownershipRefusal) {
+            sessions.set(sessionId, previousSession)
+          }
           throw error
         }
         await new Promise((resolveWait) => setTimeout(resolveWait, 1500))
@@ -110,6 +121,9 @@ export function createZcodeCrashRestartCoordinator(input: {
           })
           // A crash during a restart attempt counts in the same window (A-R9-2): the window
           // counts attempts, not successes — the attempt's failure re-consults the machine.
+          // The relaunch re-opened the session row for this failure, so the consult passes
+          // the stale-session guard; the sticky ownership refusal is the WINDOWS id 25
+          // waiver — its consult is refused and the host's send-path re-open owns recovery.
           attempt({ ...facts, error: failure })
         }
       )
