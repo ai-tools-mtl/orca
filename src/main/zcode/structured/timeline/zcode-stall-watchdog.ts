@@ -1,0 +1,279 @@
+import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
+import type { StructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+import { readRecord } from '../catalog/zcode-model-catalog-rows'
+import type { ZcodeStructuredLane } from './zcode-structured-lane'
+import {
+  ZCODE_SUBAGENT_ROSTER_METHOD,
+  type ZcodeSubagentRunningRow
+} from '../subagents/zcode-subagent-roster'
+
+// The turn-scoped stall watchdog (parity row 24, RESL-03, 08-CONTEXT D-03): a turn with no model
+// progress for 15 minutes — or none for 30 minutes while a tool card is open — ends with a coded
+// error naming the stall, and live waiting or blocked subagents never count as a stall (the
+// recorded 03-02 roster row states are the exemption's inputs). Progress signals are the
+// session's own translation events: text deltas and tool card transitions (A-S3-2). Every wait is
+// one deferred timeout armed once per turn or per exemption check, cleared on fire, terminal or
+// close — no recurring schedule (D5). The exemption's roster read is one bounded call on the fire
+// path, never per event; a refusal, a throw or an empty answer exempts nothing (T-08-10). The
+// bounds and the clock are constructor parameters — the session applies the real constants inline
+// at its construction site, and the contract drive compresses time through the same parameters.
+
+export const ZCODE_STALL_IDLE_MS = 15 * 60_000
+export const ZCODE_STALL_TOOL_ACTIVE_MS = 30 * 60_000
+/** The D-03 bounds as one constant of record, the crash-window policy's shape; the session
+ *  applies it inline at its construction site and the drive cites it over its compressed own. */
+export const ZCODE_STALL_BOUNDS = {
+  idleBoundMs: ZCODE_STALL_IDLE_MS,
+  toolActiveBoundMs: ZCODE_STALL_TOOL_ACTIVE_MS
+}
+
+export type ZcodeStallArm = 'idle-stall' | 'tool-active-stall'
+
+export type ZcodeStallEnding = {
+  arm: ZcodeStallArm
+  turnKey: string | null
+  message: string
+}
+
+export type ZcodeStallWatchdogDeps = {
+  idleBoundMs: number
+  toolActiveBoundMs: number
+  now: () => number
+  readLiveRoster: () => Promise<readonly ZcodeSubagentRunningRow[] | null>
+  /** The ending delivery through the session's existing turn path; true when the turn ended. */
+  endTurn: (ending: ZcodeStallEnding) => boolean
+  log?: StructuredAgentSessionLogger
+}
+
+/** The session's wiring shape: accessor closures over the session's own lane, provider session
+ *  id and connection. The bounds arrive from the call site — the session applies the real
+ *  constants inline at its construction site; there is no adapter-deps seam. */
+export type ZcodeSessionStallWiring = {
+  bounds: { idleBoundMs: number; toolActiveBoundMs: number }
+  now: () => number
+  lane: () => ZcodeStructuredLane | null
+  providerSessionId: () => string | null
+  request: (
+    method: string,
+    params?: Record<string, unknown>,
+    options?: { timeoutMs?: number | null }
+  ) => Promise<unknown>
+  notifyStop: (sessionId: string) => void
+  requestTimeoutMs: () => number | null
+  log?: StructuredAgentSessionLogger
+}
+
+/** The session's construction helper: the roster read is one bounded request through the
+ *  existing roster module (a refusal — -32004 until a run exists — or an empty answer exempts
+ *  nothing), and the ending rides the session's existing turn path: the synthesized turn.failed
+ *  terminal goes through the same latch (exactly once — a closed slot or a stale armed key ends
+ *  nothing), the coded row applies through lane.apply so the sieve covers it, and the runtime
+ *  stop is sent once per admitted ending. */
+export function createZcodeSessionStallWatchdog(
+  wiring: ZcodeSessionStallWiring
+): ZcodeStallWatchdog {
+  return new ZcodeStallWatchdog({
+    idleBoundMs: wiring.bounds.idleBoundMs,
+    toolActiveBoundMs: wiring.bounds.toolActiveBoundMs,
+    now: wiring.now,
+    readLiveRoster: async () => {
+      const sessionId = wiring.providerSessionId()
+      if (sessionId === null) {
+        return null
+      }
+      const reply = await wiring.request(
+        ZCODE_SUBAGENT_ROSTER_METHOD,
+        { sessionId, endedLimit: 1 },
+        { timeoutMs: wiring.requestTimeoutMs() }
+      )
+      const running = readRecord(reply)?.running
+      return Array.isArray(running)
+        ? // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
+          (running as readonly ZcodeSubagentRunningRow[])
+        : []
+    },
+    endTurn: (ending) => {
+      const lane = wiring.lane()
+      if (!lane) {
+        return false
+      }
+      const current = lane.translator.currentTurnKey
+      if (ending.turnKey !== null && current !== null && current !== ending.turnKey) {
+        return false
+      }
+      const events = lane.translator.sessionEvent(
+        'turn.failed',
+        { error: { message: ending.message } },
+        wiring.now()
+      )
+      if (events.length === 0) {
+        return false
+      }
+      lane.apply(events)
+      const sessionId = wiring.providerSessionId()
+      if (sessionId !== null) {
+        wiring.notifyStop(sessionId)
+      }
+      return true
+    },
+    log: wiring.log
+  })
+}
+
+export class ZcodeStallWatchdog {
+  private readonly deps: ZcodeStallWatchdogDeps
+  private armedKey: string | null = null
+  private armed = false
+  private disposed = false
+  /** The parent-turn tool cards still open — the tool-active bound's condition. */
+  private readonly openCards = new Set<string>()
+  private progressAt = 0
+  private timer: ReturnType<typeof setTimeout> | null = null
+  /** Bumped on every schedule and clear: a fire whose epoch moved on is stale and aborts. */
+  private epoch = 0
+
+  constructor(deps: ZcodeStallWatchdogDeps) {
+    this.deps = deps
+  }
+
+  /** Armed timers right now — always zero after a terminal, the session end or dispose (T-08-12). */
+  get pendingTimers(): number {
+    return this.timer === null ? 0 : 1
+  }
+
+  /** Feeds one translated batch: turn openings arm, terminals clear, and text deltas, activity
+   *  lines and tool card transitions are progress. Parent cards (no producer, no thread scope)
+   *  drive the tool-open set; mirrored child cards count as progress without touching it. */
+  observe(events: readonly ProviderTimelineEvent[]): void {
+    for (const event of events) {
+      if (this.disposed) {
+        return
+      }
+      switch (event.type) {
+        case 'turn.open':
+          this.open(event.turn ?? null)
+          break
+        case 'turn.end':
+        case 'session.ended':
+          this.terminal()
+          break
+        case 'text.delta':
+        case 'text.close':
+        case 'activity':
+          this.progress()
+          break
+        case 'item.open':
+        case 'item.update':
+        case 'item.close': {
+          if (event.body.kind !== 'tool-call') {
+            break
+          }
+          if (event.producer === undefined && event.join?.scope === undefined) {
+            if (event.type === 'item.open') {
+              this.openCards.add(event.item)
+            }
+            if (event.type === 'item.close') {
+              this.openCards.delete(event.item)
+            }
+          }
+          this.progress()
+          break
+        }
+        default:
+          break
+      }
+    }
+  }
+
+  /** Teardown: the session end and the requested close both land here; nothing survives. */
+  dispose(): void {
+    this.disposed = true
+    this.terminal()
+  }
+
+  private open(turnKey: string | null): void {
+    if (this.disposed) {
+      return
+    }
+    this.armedKey = turnKey
+    this.armed = true
+    this.openCards.clear()
+    this.progressAt = this.deps.now()
+    this.schedule(false)
+  }
+
+  private progress(): void {
+    if (!this.armed || this.disposed) {
+      return
+    }
+    this.progressAt = this.deps.now()
+    this.schedule(false)
+  }
+
+  private terminal(): void {
+    this.armed = false
+    this.armedKey = null
+    this.openCards.clear()
+    this.clearTimer()
+  }
+
+  /** One deferred timeout: the remaining bound from the last progress, or a fresh full bound for
+   *  an exemption deferral — one arm per turn or per exemption check, never a schedule (D5). */
+  private schedule(deferred: boolean): void {
+    this.clearTimer()
+    if (!this.armed || this.disposed) {
+      return
+    }
+    const bound = this.openCards.size > 0 ? this.deps.toolActiveBoundMs : this.deps.idleBoundMs
+    const wait = deferred ? bound : Math.max(0, this.progressAt + bound - this.deps.now())
+    const epoch = this.epoch
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void this.fire(epoch)
+    }, wait)
+    this.timer.unref()
+  }
+
+  private clearTimer(): void {
+    this.epoch += 1
+    if (this.timer !== null) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+  }
+
+  private async fire(epoch: number): Promise<void> {
+    if (!this.armed || this.disposed || epoch !== this.epoch) {
+      return
+    }
+    let rows: readonly ZcodeSubagentRunningRow[] | null = null
+    try {
+      rows = await this.deps.readLiveRoster()
+    } catch {
+      rows = null
+    }
+    if (!this.armed || this.disposed || epoch !== this.epoch) {
+      return
+    }
+    if (rows !== null && rows.some((row) => row.status === 'waiting' || row.status === 'blocked')) {
+      this.deps.log?.warn('zcode stall deferred: a live subagent is waiting or blocked', {
+        scope: 'zcode-stall-watchdog',
+        arm: this.openCards.size > 0 ? 'tool-active-stall' : 'idle-stall'
+      })
+      this.schedule(true)
+      return
+    }
+    const turnKey = this.armedKey
+    const arm: ZcodeStallArm = this.openCards.size > 0 ? 'tool-active-stall' : 'idle-stall'
+    // Disarm before delivering: the armed key fires exactly once, and a second fire is a no-op.
+    this.terminal()
+    this.deps.endTurn({
+      arm,
+      turnKey,
+      message:
+        arm === 'tool-active-stall'
+          ? `zcode stall watchdog: a tool has been active with no model progress for ${this.deps.toolActiveBoundMs}ms (tool-active-stall)`
+          : `zcode stall watchdog: no model progress for ${this.deps.idleBoundMs}ms (idle-stall)`
+    })
+  }
+}

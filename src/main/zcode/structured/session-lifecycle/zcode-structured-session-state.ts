@@ -78,6 +78,16 @@ export type ZcodeStructuredSessionEvent =
   | StructuredAgentSessionLifecycleEvent
   | { type: 'ended'; sessionId: string; reason: string }
 
+export type ZcodePendingPushRefusal = {
+  reason:
+    | 'standalone-account'
+    | 'push-unsupported'
+    | 'push-failed'
+    | 'exchange-key-missing'
+    | 'exchange-failed'
+  at: number
+}
+
 export type ZcodeStructuredSessionDeps = {
   acquire: StructuredAgentSessionAcquireInput
   generation: string
