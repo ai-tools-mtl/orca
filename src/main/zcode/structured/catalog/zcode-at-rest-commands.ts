@@ -148,8 +148,8 @@ async function scanZcodeAtRest(
   }
 }
 
-/** The asks a booting backend sends before it can list anything. */
-function answerProbeAsk(
+/** The asks a booting backend sends before it can list anything. Exported for the settlement contract drive (plan 04-06). */
+export function answerProbeAsk(
   connection: ZcodeAppServerConnection,
   request: ZcodeAppServerServerRequest
 ) {

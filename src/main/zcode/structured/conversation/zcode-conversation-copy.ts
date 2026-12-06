@@ -108,7 +108,8 @@ async function withZcodeHeadlessConnection<T>(
   }
 }
 
-function answerHeadlessAsk(
+/** Exported for the settlement contract drive (plan 04-06); the spawn path is the only runtime caller. */
+export function answerHeadlessAsk(
   connection: ZcodeAppServerConnection,
   ask: { method: string; id: number | string },
   credentials: ZcodeChatCredentials | null
