@@ -12,13 +12,55 @@ import type { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
 
 const TOOL_OUTPUT_LIMITS = { inlineHeadBytes: 16 * 1024 }
 
+// The Edit frame capture of record (probe 80, 2026-12-06): a parent session's tool.updated
+// frames omit the call's input (payload carries inputOmitted true + inputRef "model_stream",
+// no input field) — the model stream declares it verbatim in the tool_call payload one frame
+// earlier. The card body joins the cached declaration so the renderer's existing derivation
+// sees the fields it folds (file_path / old_string / new_string). Display-only join through
+// the same bounded frame path: no filesystem read and no new trust surface (T-08-27).
+const STREAM_TOOL_INPUT_LIMITS = { maxEntries: 512, maxInputJsonChars: 256 * 1024 }
+const streamToolInputs = new Map<string, unknown>()
+
+function cacheStreamToolInput(
+  toolCallId: unknown,
+  input: unknown,
+  providerSessionId: string
+): void {
+  const id = readString(toolCallId)
+  if (!id || input === undefined || input === null) {
+    return
+  }
+  if (JSON.stringify(input).length > STREAM_TOOL_INPUT_LIMITS.maxInputJsonChars) {
+    return
+  }
+  const key = `${providerSessionId}:${id}`
+  // Re-setting an existing key refreshes its FIFO position; the bound evicts the oldest.
+  streamToolInputs.delete(key)
+  streamToolInputs.set(key, input)
+  while (streamToolInputs.size > STREAM_TOOL_INPUT_LIMITS.maxEntries) {
+    const oldest = streamToolInputs.keys().next().value
+    if (oldest === undefined) {
+      break
+    }
+    streamToolInputs.delete(oldest)
+  }
+}
+
+function readStreamToolInput(callId: string, providerSessionId: string): unknown {
+  return streamToolInputs.get(`${providerSessionId}:${callId}`)
+}
+
 export function zcodeModelStreamingEvents(
   payload: unknown,
   turnKey: string | null,
   providerSessionId: string
 ): ProviderTimelineEvent[] {
-  const kind = readString(readRecord(payload)?.kind)
-  const delta = readString(readRecord(payload)?.delta)
+  const record = readRecord(payload)
+  const kind = readString(record?.kind)
+  if (kind === 'tool_call') {
+    cacheStreamToolInput(record?.toolCallId, record?.input, providerSessionId)
+  }
+  const delta = readString(record?.delta)
   if (!delta) {
     return []
   }
@@ -74,7 +116,7 @@ export function zcodeToolUpdatedEvents(
   const input = record?.input
   const join = { thread: providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
   const body = (state: 'running' | 'completed' | 'failed', output?: string | null) =>
-    toolCardBody(name, input, callId, state, output)
+    toolCardBody(name, input, callId, state, output, providerSessionId)
   if (kind === 'scheduled') {
     return [{ type: 'item.open', item: callId, body: body('running'), join }]
   }
@@ -91,7 +133,13 @@ export function zcodeToolUpdatedEvents(
     ]
   }
   if (kind === 'result') {
-    const output = readString(record?.output) ?? readString(record?.outputTail)
+    // The capture of record (probe 80; the phase-5 mirrored Write frames agree): this runtime
+    // nests the tool result as an object — {success, content, …} — so the fold's created-file
+    // wording reads result.content when no flat output field rides the frame.
+    const output =
+      readString(record?.output) ??
+      readString(record?.outputTail) ??
+      readString(readRecord(record?.result)?.content)
     return [
       { type: 'item.close', item: callId, body: body('completed', output), join },
       { type: 'activity', text: null }
@@ -135,7 +183,7 @@ function zcodeChildToolEvents(
       scope: { kind: 'thread' }
     }
     const body = (state: 'running' | 'completed' | 'failed', output?: string | null) =>
-      toolCardBody(name, input, callId, state, output)
+      toolCardBody(name, input, callId, state, output, providerSessionId)
     if (kind === 'scheduled') {
       return [{ type: 'item.open', item: verdict.itemId, body: body('running'), producer, join }]
     }
@@ -199,12 +247,17 @@ function toolCardBody(
   input: unknown,
   callId: string,
   state: 'running' | 'completed' | 'failed',
-  output?: string | null
+  output?: string | null,
+  providerSessionId?: string
 ) {
   return {
     kind: 'tool-call' as const,
     name,
-    input,
+    // The capture of record (probe 80): parent tool.updated frames omit the call's input —
+    // join the model stream's cached declaration; an inline input (mirrored child frames)
+    // passes through verbatim, exactly as before.
+    input:
+      input ?? (providerSessionId ? readStreamToolInput(callId, providerSessionId) : undefined),
     callId,
     state,
     ...(output ? { output: boundPayload(output, TOOL_OUTPUT_LIMITS) } : {})
