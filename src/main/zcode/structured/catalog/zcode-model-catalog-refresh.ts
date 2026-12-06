@@ -40,13 +40,14 @@ export type ZcodeCatalogRefreshResult = {
   patchLatched: boolean
   /** The provider ids the latched patch scoped. */
   patchScopes?: string[]
-  /** The `provider/refreshRegistry` outcome. */
-  registry: 'answered' | 'not-requested' | string
-  /** The fallback arm: exactly one live setModel per no-patch attempt, outcome recorded. */
+  /** The `provider/refreshRegistry` outcome: `answered`, `not-requested`, or `refused:<detail>`. */
+  registry: string
+  /** The fallback arm: exactly one live setModel per no-patch attempt, outcome recorded
+   *  (`answered`, `no-current-model`, or `refused:<detail>`). */
   fallback?: {
     issued: boolean
     model: string | null
-    outcome: 'answered' | 'no-current-model' | string
+    outcome: string
   }
 }
 
