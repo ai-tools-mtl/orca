@@ -15,8 +15,10 @@ import {
 // one deferred timeout armed once per turn or per exemption check, cleared on fire, terminal or
 // close — no recurring schedule (D5). The exemption's roster read is one bounded call on the fire
 // path, never per event; a refusal, a throw or an empty answer exempts nothing (T-08-10). The
-// bounds and the clock are constructor parameters — the session applies the real constants inline
-// at its construction site, and the contract drive compresses time through the same parameters.
+// read is bounded even when the host passes no requestTimeoutMs: a hung-but-alive child would
+// otherwise park fire() forever and the coded stall would never deliver. The bounds and the
+// clock are constructor parameters — the session applies the real constants inline at its
+// construction site, and the contract drive compresses time through the same parameters.
 
 export const ZCODE_STALL_IDLE_MS = 15 * 60_000
 export const ZCODE_STALL_TOOL_ACTIVE_MS = 30 * 60_000
@@ -26,6 +28,11 @@ export const ZCODE_STALL_BOUNDS = {
   idleBoundMs: ZCODE_STALL_IDLE_MS,
   toolActiveBoundMs: ZCODE_STALL_TOOL_ACTIVE_MS
 }
+
+/** The fire-path roster read's bound when the host passes no requestTimeoutMs (the connection's
+ *  30 s request convention): the arm's 15/30-min context dwarfs it, so a read that outlives it
+ *  is a wedged child — a timed-out read exempts nothing and the coded stall delivers. */
+export const ZCODE_ROSTER_READ_BOUND_MS = 30_000
 
 export type ZcodeStallArm = 'idle-stall' | 'tool-active-stall'
 
@@ -84,7 +91,7 @@ export function createZcodeSessionStallWatchdog(
       const reply = await wiring.request(
         ZCODE_SUBAGENT_ROSTER_METHOD,
         { sessionId, endedLimit: 1 },
-        { timeoutMs: wiring.requestTimeoutMs() }
+        { timeoutMs: wiring.requestTimeoutMs() ?? ZCODE_ROSTER_READ_BOUND_MS }
       )
       const running = readRecord(reply)?.running
       return Array.isArray(running)
