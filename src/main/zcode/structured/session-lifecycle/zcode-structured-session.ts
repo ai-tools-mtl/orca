@@ -87,7 +87,8 @@ export class ZcodeStructuredSession {
       settle: (settlement) => deps.onSettled(settlement)
     })
     // The roster read is feature-detected through this session's own capability cache; evidence
-    // publishes with the session's sink as producer, so rows land in this chat's journal.
+    // publishes with the session's sink as producer, so rows land in this chat's journal. Its
+    // nesting walk shares THE one linkage instance with the lane's translator (04-03).
     this.subagents = createZcodeSubagentRoster({
       connection: () => connection,
       providerSessionId: () => this.providerSessionId,
@@ -95,6 +96,7 @@ export class ZcodeStructuredSession {
       now: deps.now,
       requestTimeoutMs: deps.requestTimeoutMs,
       log: deps.logger,
+      ownerOf: this.subagentLinkage.ownerOf,
       publish: (evidence) =>
         deps.onChildWorkEvidence?.(deps.acquire.identity.sessionId, evidence, this.sink)
     })

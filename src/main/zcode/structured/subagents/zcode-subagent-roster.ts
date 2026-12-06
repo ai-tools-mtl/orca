@@ -10,6 +10,7 @@ import {
   ZcodeAppServerUnsupportedError
 } from '../../app-server/zcode-app-server-errors'
 import type { StructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+import type { ZcodeSpawnChainOwnerOf } from './zcode-subagent-linkage'
 import { foldZcodeSubagentRoster } from './zcode-subagent-roster-fold'
 
 /** The roster request; `endedLimit` bounds one ended page (rows arrive paged, never complete). */
@@ -75,6 +76,9 @@ export type ZcodeSubagentRosterDeps = {
   requestTimeoutMs: number | null
   /** Warn-only reporting for refused or unsupported reads. */
   log?: StructuredAgentSessionLogger
+  /** The shared linkage's spawn-chain walk (04-03): the same registry instance the lane's
+   *  translator feeds; absent keeps every row flat. */
+  ownerOf?: ZcodeSpawnChainOwnerOf
   /** The evidence outlet the session wires to deps.onChildWorkEvidence. */
   publish: (evidence: AgentChildWorkEvidence[]) => void
 }
@@ -175,7 +179,7 @@ export function createZcodeSubagentRoster(deps: ZcodeSubagentRosterDeps): ZcodeS
         // no rows, no failed turn, no error — SUBA-07's whole arm.
         return
       }
-      const evidence = foldZcodeSubagentRoster(reply, deps.now())
+      const evidence = foldZcodeSubagentRoster(reply, deps.now(), deps.ownerOf)
       // The fingerprint compares content only — every edge stamps a fresh observedAt, so the
       // stable form is what decides; an unchanged read publishes nothing (D-02's then-changes).
       const fingerprint = JSON.stringify(evidence.map((edge) => ({ ...edge, observedAt: 0 })))
