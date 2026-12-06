@@ -1,9 +1,3 @@
-/* eslint-disable max-lines -- Why: the zcode session adapter is one instrument panel over one
-   app-server child per chat — acquire/dispatch/options/close arms plus the crash-window
-   restart coordinator (D-16), whose consult, re-launch through the chat's own launch
-   resolution and stored-session swap must read as one flow; splitting the coordinator off
-   would scatter the exit-arm contract (the coded ended delivery, the A-R9-2 attempt counting)
-   across files that the exit arm and the acquisition registry each hold half of. */
 import type { AgentSessionExecutionLocation } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { supportsSupervisedProviderChildLocation } from '../../../provider-process/supervised-provider-child-location'
 import type { AgentSessionStartFailure } from '../../../native-chat/agent-session-wire/startup/structured-agent-session-start-failure'
@@ -24,136 +18,35 @@ import type {
 import type { ZcodeStructuredSession } from './zcode-structured-session'
 import { ZcodeAcquisitions } from './zcode-structured-session-acquisition'
 import {
-  ZCODE_CRASH_WINDOW_POLICY,
-  ZcodeCrashWindow,
   registerZcodeCrashRestartCoordinator,
-  type ZcodeCrashExitFacts,
   type ZcodeCrashRestartCoordinator
 } from './zcode-crash-restart'
-import { startZcodeStructuredSession } from './zcode-structured-start'
+import { createZcodeCrashRestartCoordinator } from './zcode-crash-restart-coordinator'
 import { manageZcodeSessionMcp } from '../catalog/zcode-mcp'
 import { zcodeCopyConversation, zcodeForkForRewind } from './zcode-structured-session-fork'
 import { dispatchZcodeTurn } from './zcode-structured-session-dispatch'
 import { changeZcodeThreadGoal } from './zcode-structured-session-goal'
-import {
-  mintZcodeAcquisitionGeneration,
-  type ZcodeStructuredSessionAdapterDeps
-} from './zcode-structured-session-state'
+import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-session-state'
 
 export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdapter {
   private readonly sessions = new Map<string, ZcodeStructuredSession>()
   private readonly acquisitions: ZcodeAcquisitions
-  private readonly crashWindows = new Map<string, ZcodeCrashWindow>()
+  private readonly crashCoordinator: ZcodeCrashRestartCoordinator
   readonly atRestCommands: StructuredAgentSessionAdapter['atRestCommands']
 
   constructor(private readonly deps: ZcodeStructuredSessionAdapterDeps) {
     this.atRestCommands = deps.atRestCommands
     this.acquisitions = new ZcodeAcquisitions(deps, this.sessions)
+    this.crashCoordinator = createZcodeCrashRestartCoordinator({
+      deps,
+      sessions: this.sessions,
+      acquisitions: this.acquisitions,
+      windows: new Map()
+    })
     // The crash-window coordinator the child exit arm consults (D-16): the restart re-runs
-    // the chat's own launch resolution through the existing start path and swaps the stored
-    // session; the interrupted turn's settlement stays the exit arm's (no silent retry).
-    registerZcodeCrashRestartCoordinator(deps, this.buildCrashRestartCoordinator())
-  }
-
-  /** The window machine per live chat plus the re-launch closure; the injected
-   *  `crashRestart` seams (policy, relaunch) let a contract drive compress time. */
-  private buildCrashRestartCoordinator(): ZcodeCrashRestartCoordinator {
-    const policy = this.deps.crashRestart?.policy ?? ZCODE_CRASH_WINDOW_POLICY
-    const now = this.deps.now ?? Date.now
-    const logger = this.deps.logger
-    const windowFor = (sessionId: string): ZcodeCrashWindow => {
-      const existing = this.crashWindows.get(sessionId)
-      if (existing !== undefined) {
-        return existing
-      }
-      const machine = new ZcodeCrashWindow(policy, now)
-      this.crashWindows.set(sessionId, machine)
-      return machine
-    }
-    const relaunch = async (
-      sessionId: string,
-      previousSession: ZcodeStructuredSession
-    ): Promise<void> => {
-      const injected = this.deps.crashRestart?.relaunch
-      if (injected) {
-        await injected({ sessionId, previousSession })
-        return
-      }
-      const acquire = previousSession.deps.acquire
-      const generation = mintZcodeAcquisitionGeneration(this.deps)
-      // The SAME launch resolution the chat ran: bundle-first precedence, the model binding
-      // and the mount-at-launch release semantics are the restart's too; the resume session
-      // id already points at the provider session, so the chat keeps its history.
-      const launch = await this.deps.resolveLaunch({
-        identity: acquire.identity,
-        spawnToken: acquire.spawnToken,
-        ...(acquire.permissionMode ? { permissionMode: acquire.permissionMode } : {})
-      })
-      const started = await startZcodeStructuredSession({
-        acquire,
-        deps: this.deps,
-        launch,
-        generation,
-        events: acquire.events,
-        forceClose: (id, reason) => void this.acquisitions.forceClose(id, reason),
-        retainFailedStart: (id, child) => this.acquisitions.retainFailedStart(id, child),
-        onSettled: (settlement) => this.deps.onDispatchSettledLate?.({ sessionId, ...settlement }),
-        recordStartFailure: () => {
-          // The restarted child's own exit arm consults the window machine below; the host's
-          // start endings stay the original acquire's — a live restart answers opens itself.
-        }
-      })
-      // The swap: every later dispatch/live read names the restarted child.
-      this.sessions.set(sessionId, started.session)
-    }
-    const attempt = (facts: ZcodeCrashExitFacts): boolean => {
-      const machine = windowFor(facts.sessionId)
-      if (machine.isSealed()) {
-        return false
-      }
-      const at = now()
-      machine.recordCrash(at)
-      const restarts = machine.restartCount(at)
-      if (machine.exhausted(at)) {
-        // The exhausted-window verdict: the coded ended event exactly as the pre-port path
-        // delivered it, with the bound as the reason.
-        machine.close()
-        this.crashWindows.delete(facts.sessionId)
-        facts.deliverEnded(
-          `crash window exhausted (${restarts} restarts in ${Math.round(policy.windowMs / 1000)}s)`
-        )
-        return true
-      }
-      const wait = machine.scheduleRestart(() => {
-        logger?.warn(
-          `zcode chat ${facts.sessionId}: restarting crashed runtime (attempt ${restarts} of ${policy.maxRestarts})`,
-          { scope: 'zcode-crash-restart', sessionId: facts.sessionId, attempt: restarts }
-        )
-        void relaunch(facts.sessionId, facts.previousSession).then(
-          () => machine.noteCleanRun(),
-          (error: unknown) => {
-            // A crash during a restart attempt counts in the same window (A-R9-2): the window
-            // counts attempts, not successes — the attempt's failure re-consults the machine.
-            attempt({
-              ...facts,
-              error: error instanceof Error ? error : new Error(String(error))
-            })
-          }
-        )
-      }, at)
-      logger?.warn(
-        `zcode chat ${facts.sessionId}: runtime crashed; restart ${restarts} scheduled in ${wait}ms (window ${policy.maxRestarts}/${Math.round(policy.windowMs / 1000)}s)`,
-        { scope: 'zcode-crash-restart', sessionId: facts.sessionId, restarts, waitMs: wait }
-      )
-      return true
-    }
-    return {
-      onUnexpectedExit: (facts) => attempt(facts),
-      closeSession: (sessionId) => {
-        this.crashWindows.get(sessionId)?.close()
-        this.crashWindows.delete(sessionId)
-      }
-    }
+    // the chat's own acquire path and swaps the stored session; the interrupted turn's
+    // settlement stays the exit arm's (no silent retry).
+    registerZcodeCrashRestartCoordinator(deps, this.crashCoordinator)
   }
 
   supportsLocation = (location: AgentSessionExecutionLocation): boolean =>
@@ -392,8 +285,7 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
 
   closeSession = (sessionId: string): Promise<boolean> => {
     // A requested close seals its window machine: a late exit event never restarts (T-08-07).
-    this.crashWindows.get(sessionId)?.close()
-    this.crashWindows.delete(sessionId)
+    this.crashCoordinator.closeSession(sessionId)
     this.acquisitions.retire(sessionId)
     return this.acquisitions.closeOwned(sessionId)
   }
@@ -404,8 +296,7 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
     this.closeSession(input.sessionId)
 
   forceCloseSession = (sessionId: string): Promise<boolean> => {
-    this.crashWindows.get(sessionId)?.close()
-    this.crashWindows.delete(sessionId)
+    this.crashCoordinator.closeSession(sessionId)
     return this.acquisitions.closeOwned(sessionId)
   }
 
