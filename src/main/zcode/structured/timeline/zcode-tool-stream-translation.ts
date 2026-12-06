@@ -145,11 +145,14 @@ export function zcodeToolUpdatedEvents(
   }
   if (kind === 'progress') {
     const tail = readString(record?.outputTail) ?? readString(record?.stderrTail)
+    // The activity line reads the same joined name the card body does: parent progress frames
+    // may omit toolName (probe 80) — never interpolate the raw nullable.
+    const shown = name ?? readStreamToolDeclaration(callId, providerSessionId)?.name ?? 'tool'
     return [
       ...(tail
         ? [{ type: 'item.update' as const, item: callId, body: body('running', tail), join }]
         : []),
-      { type: 'activity', text: `${name}…` }
+      { type: 'activity', text: `${shown}…` }
     ]
   }
   if (kind === 'result') {
