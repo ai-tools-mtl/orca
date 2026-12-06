@@ -238,6 +238,11 @@ export class ZcodeNamingRuns {
       }
       return
     }
+    if (request.method === 'interaction/requestOfficialMcpAuthHeaders') {
+      // A coded result, never an error envelope — an error stalls materialization.
+      connection.respond(request.id, { ok: false, reason: 'official_auth_unavailable' })
+      return
+    }
     connection.respondWithError(request.id, -32601, `Orca does not answer ${request.method}`)
   }
 }
