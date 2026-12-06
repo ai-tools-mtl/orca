@@ -1,4 +1,5 @@
 import type { ZcodeStructuredSession } from './zcode-structured-session'
+import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-session-state'
 
 // The crash-window restart machine (D-16, parity row 31 / RESL-09): a crashed zcode runtime
 // restarts within the window — at most 3 restarts per sliding 60 s with a doubling deferred
@@ -181,14 +182,14 @@ export type ZcodeCrashRestartCoordinator = {
 const coordinators = new WeakMap<object, ZcodeCrashRestartCoordinator>()
 
 export function registerZcodeCrashRestartCoordinator(
-  owner: object,
+  owner: ZcodeStructuredSessionAdapterDeps,
   coordinator: ZcodeCrashRestartCoordinator
 ): void {
   coordinators.set(owner, coordinator)
 }
 
 export function readZcodeCrashRestartCoordinator(
-  owner: object | undefined
+  owner: ZcodeStructuredSessionAdapterDeps | undefined
 ): ZcodeCrashRestartCoordinator | undefined {
   return owner === undefined ? undefined : coordinators.get(owner)
 }
