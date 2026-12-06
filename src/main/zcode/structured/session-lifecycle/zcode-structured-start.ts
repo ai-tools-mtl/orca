@@ -22,6 +22,7 @@ import {
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
 import { ZcodeStructuredSession } from './zcode-structured-session'
+import { readZcodeCrashRestartCoordinator } from './zcode-crash-restart'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
 import type { ZcodeChatCredentialOutcome } from '../credentials/zcode-chat-credentials'
 import type {
@@ -210,16 +211,39 @@ async function spawnWiredChild(
         if (!session?.closeRequested) {
           input.recordStartFailure(zcodeStartFailure(error))
         }
-        deps.onEvent?.({
-          type: 'ended',
-          sessionId: acquire.identity.sessionId,
-          fence: acquire.fence,
-          acquisitionGeneration: input.generation,
-          reason: error.message,
-          cause: session?.closeRequested ? 'requested-close' : 'unexpected-exit',
-          failure: agentSessionFailureFact('providerExited'),
-          observedAt: deps.now?.() ?? Date.now()
-        })
+        // The coded ended event, the exact pre-port shape on every path (the crash-window's
+        // exhaustion delivery included).
+        const deliverEnded = (reason: string, cause: 'requested-close' | 'unexpected-exit') =>
+          deps.onEvent?.({
+            type: 'ended',
+            sessionId: acquire.identity.sessionId,
+            fence: acquire.fence,
+            acquisitionGeneration: input.generation,
+            reason,
+            cause,
+            failure: agentSessionFailureFact('providerExited'),
+            observedAt: deps.now?.() ?? Date.now()
+          })
+        // The crash-window consult (D-16): only the unexpected-exit arm asks the window
+        // machine — a requested close never restarts. Inside the window the coordinator owns
+        // the aftermath (the back-off, the re-launch through the chat's own launch resolution
+        // and the coded ended delivery if the window exhausts); outside it, without a
+        // coordinator, or on a requested close the ended event is delivered exactly as before
+        // the port, the interrupted turn's sends already settled through the existing path.
+        const restartHandled =
+          session !== undefined &&
+          !session.closeRequested &&
+          (readZcodeCrashRestartCoordinator(deps)?.onUnexpectedExit({
+            sessionId: acquire.identity.sessionId,
+            previousSession: session,
+            error,
+            deliverEnded: (reason) => deliverEnded(reason, 'unexpected-exit')
+          }) ??
+            false)
+        if (restartHandled) {
+          return
+        }
+        deliverEnded(error.message, session?.closeRequested ? 'requested-close' : 'unexpected-exit')
       }
     }
   )
