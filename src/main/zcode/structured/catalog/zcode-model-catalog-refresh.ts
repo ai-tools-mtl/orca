@@ -29,6 +29,13 @@ export const ZCODE_CATALOG_PATCH_LATCH_WAIT_MS = 5_000
  *  request convention); an unbounded pass would park the coordinator forever. */
 export const ZCODE_CATALOG_REFRESH_REQUEST_TIMEOUT_MS = 30_000
 
+/** The pass's own bound for one attempt's re-assert: the host's request timeout when it supplies
+ *  one, else the seam default — the pass's finally frees the coordinator's inFlight, so no leg
+ *  of an attempt may wait on a wedged child forever. */
+function zcodeCatalogAttemptTimeoutMs(deps: ZcodeCatalogRefreshSessionDeps): number {
+  return deps.requestTimeoutMs?.() ?? ZCODE_CATALOG_REFRESH_REQUEST_TIMEOUT_MS
+}
+
 export type ZcodeCatalogRefreshTrigger = 'credential-change'
 
 export type ZcodeCatalogRefreshResult = {
@@ -94,7 +101,8 @@ export type ZcodeCatalogRefreshSessionDeps = {
   declaredRows: () => readonly { providerId: string; modelId: string }[]
   applyRows: (rows: readonly { providerId: string; modelId: string }[]) => void
   currentModel: () => string | null
-  /** One live setModel re-assert of the binding; refusal throws (recorded, never propagated). */
+  /** One live setModel re-assert of the binding; refusal throws (recorded, never propagated).
+   *  The arm bounds the wait itself — a wedged child records as the refusal, never a parked pass. */
   reassertModel: (value: string) => Promise<unknown>
   isClosing: () => boolean
   requestTimeoutMs?: () => number | null
@@ -213,8 +221,22 @@ export function createZcodeSessionCatalogRefresh(
         fallback: { issued: false, model: null, outcome: 'no-current-model' }
       }
     }
+    const boundMs = zcodeCatalogAttemptTimeoutMs(deps)
+    let reassertTimer: ReturnType<typeof setTimeout> | null = null
     try {
-      await deps.reassertModel(model)
+      // The re-assert rides one deferred timeout of the pass's own (cleared-or-fires-once): a
+      // wedged child records as the fallback's coded refusal and the pass's finally frees the
+      // coordinator — the orphan write settles ignored (the refresh already happened; the
+      // re-assert is best-effort).
+      await Promise.race([
+        deps.reassertModel(model),
+        new Promise<never>((_, rejectWait) => {
+          reassertTimer = setTimeout(
+            () => rejectWait(new Error(`zcode setModel re-assert exceeded ${boundMs}ms`)),
+            boundMs
+          )
+        })
+      ])
       return {
         trigger,
         ran: true,
@@ -237,6 +259,11 @@ export function createZcodeSessionCatalogRefresh(
           model,
           outcome: `refused:${error instanceof Error ? error.message : String(error)}`
         }
+      }
+    } finally {
+      if (reassertTimer !== null) {
+        clearTimeout(reassertTimer)
+        reassertTimer = null
       }
     }
   }
