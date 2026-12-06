@@ -2,7 +2,10 @@
 // background task's turn apart from the chat's own: a background terminal settles only its
 // registration and never ends the foreground turn. The latch (D-02) resolves every terminal
 // to its started TURN key and lets a turn end exactly once: a key that is not the open
-// turn's own cannot end it, and a key that already ended cannot end again.
+// turn's own cannot end it, and a key that already ended cannot end again. It also tracks
+// whether a turn streamed assistant text — the no-delta reply poll's trigger state (RESL-02).
+
+import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
 
 export class ZcodeTurnAttribution {
   /** Every started turn's input ids (the messageId and inputId spellings) → its key. */
@@ -13,6 +16,20 @@ export class ZcodeTurnAttribution {
   private readonly backgroundKeys = new Set<string>()
   /** Turn keys that already emitted an ending; a key ends exactly once. */
   private readonly endedKeys = new Set<string>()
+  /** Turn keys whose open life streamed assistant text; a fresh turn opens unmarked. */
+  private readonly streamedTextKeys = new Set<string>()
+
+  /** Marks the open turn as having streamed assistant text (the no-delta trigger state). */
+  noteTextDelta(openTurnKey: string | null, payload: unknown): void {
+    if (openTurnKey !== null && readString(readRecord(payload)?.kind) === 'text_delta') {
+      this.streamedTextKeys.add(openTurnKey)
+    }
+  }
+
+  /** Whether the turn streamed assistant text — the no-delta reply poll's trigger read. */
+  streamedText(turnKey: string | null): boolean {
+    return turnKey !== null && this.streamedTextKeys.has(turnKey)
+  }
 
   /** Binds the echo's input message id to its turn key — the rewind anchor registry. */
   noteInput(inputMessageId: string | null, turnKey: string | null): void {
@@ -35,6 +52,7 @@ export class ZcodeTurnAttribution {
     if (turnKey === null) {
       return
     }
+    this.streamedTextKeys.delete(turnKey)
     // Both input-id spellings register: terminal frames name the inputId, echo frames the messageId.
     if (inputMessageId !== null) {
       this.keysByInputId.set(inputMessageId, turnKey)
