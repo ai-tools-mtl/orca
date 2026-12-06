@@ -5,7 +5,13 @@ import {
 } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
 import type { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
-import { zcodeInteractionPresentation } from './zcode-structured-interactions'
+import {
+  interactionOriginQualifier,
+  interactionProducer,
+  readInteractionOrigin,
+  zcodeInteractionPresentation,
+  type ZcodeInteractionOrigin
+} from './zcode-structured-interactions'
 
 // Claim interaction requests through journal commit before replying so competing clients cannot
 // answer twice. zcode reannounces an unanswered request every ~1s with the same `requestId` but a
@@ -13,6 +19,10 @@ import { zcodeInteractionPresentation } from './zcode-structured-interactions'
 
 type OpenRequest = {
   key: string
+  /** The ask method — the qualified identity's other half (perm_<uuid> is shared across methods). */
+  method: string
+  /** The frame's origin verdict — the identity's class and the producer stamp's source. */
+  origin: ZcodeInteractionOrigin
   /** The journal row's own item id, bound by the writer once the row lands. */
   journalItemId: string | null
   /** zcode's own correlation id, shared by every reannounce of this request. */
@@ -45,7 +55,8 @@ export class ZcodeStructuredPrompts {
   }
 
   handle(method: string, params: unknown, frameId: number | string): Promise<unknown> {
-    const existing = this.findByRequest(params)
+    const origin = readInteractionOrigin(readRecord(params))
+    const existing = this.findByRequest(method, params, origin)
     if (existing) {
       // A reannounce of a request we already opened joins its answer; resolvers stay in a list
       // so settlement resolves them iteratively, never through chained callbacks.
@@ -69,9 +80,13 @@ export class ZcodeStructuredPrompts {
       this.deps.respond(frameId, reply)
       return Promise.resolve(reply)
     }
-    const key = `${method}:${JSON.stringify(frameId)}`
+    // Origin-qualified identity: two requests sharing a requestId but differing in method or
+    // origin can never join, swallow each other's frames or receive each other's answers.
+    const key = `${method}:${presentation.requestId ?? `frame:${JSON.stringify(frameId)}`}:${interactionOriginQualifier(origin)}`
     const entry: OpenRequest = {
       key,
+      method,
+      origin,
       journalItemId: null,
       requestId: presentation.requestId,
       frameIds: [frameId],
@@ -89,6 +104,7 @@ export class ZcodeStructuredPrompts {
         }
       }
     }
+    const producer = interactionProducer(origin)
     const events: ProviderTimelineEvent[] = [
       {
         type: 'request.open',
@@ -96,6 +112,7 @@ export class ZcodeStructuredPrompts {
         body: presentation.body,
         join: { thread: lane.translator.providerSessionId },
         outlivesTurn: true,
+        ...(producer ? { producer } : {}),
         bound: (itemId) => {
           entry.journalItemId = itemId
         }
@@ -178,13 +195,22 @@ export class ZcodeStructuredPrompts {
     return null
   }
 
-  private findByRequest(params: unknown): OpenRequest | null {
+  private findByRequest(
+    method: string,
+    params: unknown,
+    origin: ZcodeInteractionOrigin
+  ): OpenRequest | null {
     const requestId = readString(readRecord(params)?.requestId)
     if (!requestId) {
       return null
     }
+    const qualifier = interactionOriginQualifier(origin)
     for (const entry of this.open.values()) {
-      if (entry.requestId === requestId) {
+      if (
+        entry.requestId === requestId &&
+        entry.method === method &&
+        interactionOriginQualifier(entry.origin) === qualifier
+      ) {
         return entry
       }
     }
