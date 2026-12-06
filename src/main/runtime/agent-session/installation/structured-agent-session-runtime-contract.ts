@@ -17,6 +17,7 @@ import type { ClaudeStructuredAuthPolicy } from '../../../claude-accounts/runtim
 import type { RuntimeAgentAccountHomeResolver } from '../model-catalog/structured-agent-model-catalog-wiring'
 import type { ClaudeCliFlagSupport } from '../../../claude/cli-capabilities/claude-cli-flag-support'
 import type { StructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+import type { ZcodeTextTaskWireEvent } from '../../../zcode/structured/naming/zcode-text-tasks'
 import type { AgentSessionStatusSummary } from '../../../../shared/agent-session/agent-session-wire'
 import type { AgentSessionTurnCompletionEvent } from '../../../../shared/agent-session/view/agent-session-turn-completion-wire'
 import type { LinkedSkills } from '../../../native-chat/native-chat-skill-roots'
@@ -88,6 +89,10 @@ export type StructuredAgentSessionRuntimeDeps = StructuredAgentSessionTransportO
   /** The Desktop-login exchange ship-off switch, read per resolve; absent reads off, so the
    *  exchange module is never configured, never constructed, and nothing reaches api.z.ai. */
   resolveZcodeDesktopLoginExchangeEnabled?: () => boolean
+  /** Bounded wire facts of the shared zcode text-task engine (model selection, send shape,
+   *  reply bound) for the evidence probes; production wires nothing and events stay
+   *  credential-free. */
+  observeZcodeTextTaskWire?: (event: ZcodeTextTaskWireEvent) => void
   /** See `StructuredAgentLaunchSources.resolveInstructions`. */
   resolveSessionInstructions?: (
     record: AgentSessionRecord,
