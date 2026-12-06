@@ -7,6 +7,16 @@ import {
 } from '../../desktop/zcode-credential-cipher-ask'
 import { zcodeReadOnlyAnswer } from '../prompts/zcode-structured-read-only'
 
+/**
+ * The one answer `interaction/requestOfficialMcpAuthHeaders` ever receives (zcode-acp
+ * inventory row 72): a coded result, never an error envelope — an error stalls
+ * materialization. Credential-free by construction: the reason is the only field.
+ */
+export const ZCODE_OFFICIAL_MCP_AUTH_DECLINE = {
+  ok: false,
+  reason: 'official_auth_unavailable'
+} as const
+
 /** Routes one server→client request and answers bookkeeping asks directly. */
 export function answerZcodeServerRequest(
   session: ZcodeStructuredSession,
@@ -38,7 +48,7 @@ export function answerZcodeServerRequest(
     return
   }
   if (method === 'interaction/requestOfficialMcpAuthHeaders') {
-    connection.respondWithError(id, -32000, 'official MCP auth is unavailable in Orca chats')
+    connection.respond(id, ZCODE_OFFICIAL_MCP_AUTH_DECLINE)
     return
   }
   if (method === 'interaction/requestCredentialCipher') {
