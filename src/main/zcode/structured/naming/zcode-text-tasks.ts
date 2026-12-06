@@ -1,7 +1,11 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sliceAtCodeUnitLimit } from '../../../../shared/text/surrogate-safe-text-slice'
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+  sliceAtCodeUnitLimit
+} from '../../../../shared/text/surrogate-safe-text-slice'
 import type { StructuredAgentCommandSettings } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import { spawnZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection'
 import type {
@@ -139,6 +143,8 @@ export class ZcodeTextTasks {
     this.deps.observe?.({ stage: 'launch', command: launch.command, argsCount: launch.args.length })
     let reply = ''
     let replyTruncated = false
+    /** The last cap cut dropped a trailing high surrogate — its low half opens the next delta. */
+    let pendingHighCut = false
     let turnSettled: ((outcome: 'completed' | 'failed') => void) | null = null
     const turnOver = new Promise<'completed' | 'failed'>((resolve) => {
       turnSettled = resolve
@@ -175,7 +181,14 @@ export class ZcodeTextTasks {
               if (delta.length > room) {
                 replyTruncated = true
               }
-              reply += sliceAtCodeUnitLimit(delta, room)
+              let chunk = sliceAtCodeUnitLimit(delta, room)
+              // The previous cut dropped a trailing high surrogate whose low half opens this
+              // delta — drop it too instead of stranding a lone surrogate at the reply's end.
+              if (pendingHighCut && isLowSurrogate(chunk.charCodeAt(0))) {
+                chunk = chunk.slice(1)
+              }
+              pendingHighCut = delta.length > room && isHighSurrogate(delta.charCodeAt(room - 1))
+              reply += chunk
             }
             return
           }
