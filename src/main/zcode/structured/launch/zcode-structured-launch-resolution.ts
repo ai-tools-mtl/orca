@@ -85,12 +85,13 @@ export function bindZcodeSavedModelToAccountProvider(
   const site = (Object.keys(ZCODE_PLAN_PROVIDER_IDS) as ZcodePlanSite[]).find(
     (candidate) => ZCODE_PLAN_PROVIDER_IDS[candidate] === accountProviderId
   )
+  const accountProvider = site ? ZCODE_PLAN_PROVIDER_IDS[site] : undefined
   const plainProviderId = site ? ZCODE_PLAN_PLAIN_PROVIDER_IDS[site] : undefined
-  if (!plainProviderId || saved.providerId !== plainProviderId) {
+  if (!accountProvider || !plainProviderId || saved.providerId !== plainProviderId) {
     return saved
   }
   return {
-    providerId: ZCODE_PLAN_PROVIDER_IDS[site!],
+    providerId: accountProvider,
     modelId: saved.modelId,
     ...(saved.reasoningLevel ? { reasoningLevel: saved.reasoningLevel } : {})
   }
