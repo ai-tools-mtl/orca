@@ -23,6 +23,8 @@ import type {
 } from '../credentials/zcode-chat-credentials'
 import type { ZcodeNamingRuns } from '../naming/zcode-naming-run'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
+import type { ZcodeCrashWindowPolicy } from './zcode-crash-restart'
+import type { ZcodeStructuredSession } from './zcode-structured-session'
 
 // How a durable session record becomes a zcode app-server process launch, and the child's wiring.
 
@@ -124,6 +126,17 @@ export type ZcodeStructuredSessionAdapterDeps = {
   mintAcquisitionGeneration?: () => string
   now?: () => number
   requestTimeoutMs?: number
+  /** The crash-window restart's injected seams (D-16): the window policy and the re-launch
+   *  closure, so a contract drive can compress time. Absent, the adapter uses the real
+   *  bounds (ZCODE_CRASH_WINDOW_POLICY) and builds the re-launch from its own resolveLaunch
+   *  + start path — the production shape. */
+  crashRestart?: {
+    policy?: ZcodeCrashWindowPolicy
+    relaunch?: (input: {
+      sessionId: string
+      previousSession: ZcodeStructuredSession
+    }) => Promise<void>
+  }
   /** Delivered after journal admission; producer is the reporting child's sink. */
   onChildWorkEvidence?: (
     sessionId: string,
