@@ -179,7 +179,14 @@ export class ZcodeStallWatchdog {
           this.progress()
           break
         }
-        default:
+        // Host receipts, usage facts, fallback rows and prompt requests are neither progress
+        // nor turn lifecycle (A-S3-2's letter: text deltas and tool state transitions only).
+        case 'input.accepted':
+        case 'context.usage':
+        case 'provider.frame':
+        case 'request.open':
+        case 'request.subject':
+        case 'request.withdrawn':
           break
       }
     }
