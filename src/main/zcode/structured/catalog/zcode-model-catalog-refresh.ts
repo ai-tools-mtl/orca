@@ -292,9 +292,13 @@ export function createZcodeSessionCatalogRefresh(
       })
       latchRelease = (found) => releaseWait?.(found)
       const registry = await deps.connection
-        .request('provider/refreshRegistry', undefined, {
-          timeoutMs: deps.requestTimeoutMs?.() ?? ZCODE_CATALOG_REFRESH_REQUEST_TIMEOUT_MS
-        })
+        .request(
+          'provider/refreshRegistry',
+          {},
+          {
+            timeoutMs: deps.requestTimeoutMs?.() ?? ZCODE_CATALOG_REFRESH_REQUEST_TIMEOUT_MS
+          }
+        )
         .then(() => 'answered' as const)
         .catch(
           (error: unknown) => `refused:${error instanceof Error ? error.message : String(error)}`
