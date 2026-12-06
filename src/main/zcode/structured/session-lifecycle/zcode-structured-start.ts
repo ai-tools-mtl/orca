@@ -22,6 +22,7 @@ import {
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
 import { ZcodeStructuredSession } from './zcode-structured-session'
+import { bindZcodeLaunchModel } from '../launch/zcode-structured-launch-resolution'
 import { readZcodeCrashRestartCoordinator } from './zcode-crash-restart'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
 import type { ZcodeChatCredentialOutcome } from '../credentials/zcode-chat-credentials'
@@ -65,15 +66,19 @@ export async function startZcodeStructuredSession(input: {
     exchangeRefusal: null
   }
   const chatCredentials = chatOutcome.credentials
+  // The zai-api rebind (row 42, PLAN-06): the launch's model resolves through the binding here,
+  // where the credential outcome and the launch are both in hand — before the child spawns, so
+  // the session opens bound. Launch-time only; the stored selection is never rewritten.
+  const launch = bindZcodeLaunchModel(input.launch, chatCredentials?.providerId ?? null)
   const logger = deps.logger ?? createStructuredAgentSessionLogger()
   const sink = events ? providerTimelineSink(events) : null
   if (!sink) {
     throw new AgentSessionPreSpawnError(new Error('zcode chats need a journal sink'))
   }
-  const child = await spawnWiredChild(input, logger, input.launch, chatOutcome).catch(
+  const child = await spawnWiredChild(input, logger, launch, chatOutcome).catch(
     async (error: unknown) => {
       // A spawn that never produced a child still owns the mount-at-launch it resolved.
-      await input.launch.release?.().catch(() => undefined)
+      await launch.release?.().catch(() => undefined)
       throw error
     }
   )

@@ -25,6 +25,11 @@ import type {
   ZcodeLaunchModel,
   ZcodeStructuredLaunch
 } from '../session-lifecycle/zcode-structured-session-state'
+import {
+  ZCODE_PLAN_PLAIN_PROVIDER_IDS,
+  ZCODE_PLAN_PROVIDER_IDS
+} from '../credentials/zcode-chat-credentials'
+import type { ZcodePlanSite } from '../../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 
 export const ZCODE_APP_SERVER_ARGS = ['app-server', '--stdio'] as const
 
@@ -54,6 +59,51 @@ export function parseZcodeModelOption(value: string): ZcodeLaunchModel | null {
 
 export function formatZcodeModelOption(model: { providerId: string; modelId: string }): string {
   return `${model.providerId}/${model.modelId}`
+}
+
+/**
+ * The zai-api → account binding (row 42, PLAN-06; the reference front.go:1401-1404 semantics,
+ * ported): while plan credentials are in use, a saved selection whose provider is the
+ * credentials' family's plain-provider shape (`zai-api`) binds as the account provider, with
+ * the saved model id and effort untouched. Exact-string family match (A-R8-3): a
+ * bigmodel-plan credential never captures a zai-api selection. The saved parse's contract
+ * stands (A-R8-2) — a selection the parser rejected never reaches this function, and an
+ * account-provider selection is not the plain shape, so both pass through unchanged. Pure:
+ * a launch-time binding computed from the stored value and the resolved credentials — the
+ * stored selection is never rewritten.
+ *
+ * THE TEXT-TASK MIRROR, RECORDED AS A CONTRACT (the reference's texttask/auth.go:53-59
+ * semantics, recorded where the binding lives): the text-task arm runs the runtime's own
+ * default selection and carries no explicit-model parameter, so there is nothing to bind
+ * today; an explicit-model text-task path, if one ever exists, resolves through this same
+ * pure function.
+ */
+export function bindZcodeSavedModelToAccountProvider(
+  saved: ZcodeLaunchModel,
+  accountProviderId: string | null
+): ZcodeLaunchModel {
+  const site = (Object.keys(ZCODE_PLAN_PROVIDER_IDS) as ZcodePlanSite[]).find(
+    (candidate) => ZCODE_PLAN_PROVIDER_IDS[candidate] === accountProviderId
+  )
+  const plainProviderId = site ? ZCODE_PLAN_PLAIN_PROVIDER_IDS[site] : undefined
+  if (!plainProviderId || saved.providerId !== plainProviderId) {
+    return saved
+  }
+  return {
+    providerId: ZCODE_PLAN_PROVIDER_IDS[site!],
+    modelId: saved.modelId,
+    ...(saved.reasoningLevel ? { reasoningLevel: saved.reasoningLevel } : {})
+  }
+}
+
+/** The launch's model field resolved through the account binding (row 42) — launch-time only. */
+export function bindZcodeLaunchModel(
+  launch: ZcodeStructuredLaunch,
+  accountProviderId: string | null
+): ZcodeStructuredLaunch {
+  return launch.model && accountProviderId
+    ? { ...launch, model: bindZcodeSavedModelToAccountProvider(launch.model, accountProviderId) }
+    : launch
 }
 
 // The inherited-delete list and the keep set live in the closed child-environment allowlist
