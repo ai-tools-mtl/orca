@@ -37,7 +37,8 @@ export function createZcodeAdapter(
         resolveZcodeChatCredentials({
           site: deps.resolveZcodeChatPlanSite?.(),
           exchangeEnabled: deps.resolveZcodeDesktopLoginExchangeEnabled?.() === true
-        })
+        }),
+      ...(deps.observeZcodeTextTaskWire ? { observe: deps.observeZcodeTextTaskWire } : {})
     }),
     resolveLaunch: composeStructuredLaunch(
       ZCODE_STRUCTURED_AGENT,
