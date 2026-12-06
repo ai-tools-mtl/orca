@@ -35,6 +35,14 @@ export const ZCODE_PLAN_PROVIDER_IDS: Readonly<Record<ZcodePlanSite, string>> = 
   bigmodel: 'account:bigmodel-individual-coding-plan'
 }
 
+/** The plain-provider id whose saved selections the account binding captures (row 42,
+ *  PLAN-06): the recorded wire shape is `zai-api` (the reference front.go:1401-1404 binding;
+ *  the API-key want list is zai-api/GLM-*). A family with no recorded plain shape captures
+ *  nothing. Exact-string match (A-R8-3). */
+export const ZCODE_PLAN_PLAIN_PROVIDER_IDS: Readonly<Partial<Record<ZcodePlanSite, string>>> = {
+  zai: 'zai-api'
+}
+
 export type ZcodeChatCredentials = {
   /** The coding-plan family the key belongs to; the account push entitles exactly it. */
   site: ZcodePlanSite
