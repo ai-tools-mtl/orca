@@ -15,39 +15,54 @@ const TOOL_OUTPUT_LIMITS = { inlineHeadBytes: 16 * 1024 }
 // The Edit frame capture of record (probe 80, 2026-12-06): a parent session's tool.updated
 // frames omit the call's input (payload carries inputOmitted true + inputRef "model_stream",
 // no input field) — the model stream declares it verbatim in the tool_call payload one frame
-// earlier. The card body joins the cached declaration so the renderer's existing derivation
-// sees the fields it folds (file_path / old_string / new_string). Display-only join through
-// the same bounded frame path: no filesystem read and no new trust surface (T-08-27).
+// earlier, and its result frame carries no toolName either (the open body's name is replaced
+// by the nameless close body; the wired 4.1.2 run shows the same shape). The card body joins
+// the cached declaration's input and name so the renderer's existing derivation sees the
+// fields and the edit-tool name it folds. Display-only join through the same bounded frame
+// path: no filesystem read and no new trust surface (T-08-27).
 const STREAM_TOOL_INPUT_LIMITS = { maxEntries: 512, maxInputJsonChars: 256 * 1024 }
-const streamToolInputs = new Map<string, unknown>()
+const streamToolDeclarations = new Map<string, { name: string | null; input: unknown }>()
 
-function cacheStreamToolInput(
+function cacheStreamToolDeclaration(
   toolCallId: unknown,
   input: unknown,
+  name: unknown,
   providerSessionId: string
 ): void {
   const id = readString(toolCallId)
-  if (!id || input === undefined || input === null) {
+  if (!id || ((input === undefined || input === null) && name === null)) {
     return
   }
-  if (JSON.stringify(input).length > STREAM_TOOL_INPUT_LIMITS.maxInputJsonChars) {
+  if (
+    input !== undefined &&
+    input !== null &&
+    JSON.stringify(input).length > STREAM_TOOL_INPUT_LIMITS.maxInputJsonChars
+  ) {
     return
   }
   const key = `${providerSessionId}:${id}`
   // Re-setting an existing key refreshes its FIFO position; the bound evicts the oldest.
-  streamToolInputs.delete(key)
-  streamToolInputs.set(key, input)
-  while (streamToolInputs.size > STREAM_TOOL_INPUT_LIMITS.maxEntries) {
-    const oldest = streamToolInputs.keys().next().value
+  const hasInput = input !== undefined && input !== null
+  const declaration: { name: string | null; input: unknown } = {
+    name: readString(name),
+    input: hasInput ? input : undefined
+  }
+  streamToolDeclarations.delete(key)
+  streamToolDeclarations.set(key, declaration)
+  while (streamToolDeclarations.size > STREAM_TOOL_INPUT_LIMITS.maxEntries) {
+    const oldest = streamToolDeclarations.keys().next().value
     if (oldest === undefined) {
       break
     }
-    streamToolInputs.delete(oldest)
+    streamToolDeclarations.delete(oldest)
   }
 }
 
-function readStreamToolInput(callId: string, providerSessionId: string): unknown {
-  return streamToolInputs.get(`${providerSessionId}:${callId}`)
+function readStreamToolDeclaration(
+  callId: string,
+  providerSessionId: string
+): { name: string | null; input: unknown } | undefined {
+  return streamToolDeclarations.get(`${providerSessionId}:${callId}`)
 }
 
 export function zcodeModelStreamingEvents(
@@ -58,7 +73,12 @@ export function zcodeModelStreamingEvents(
   const record = readRecord(payload)
   const kind = readString(record?.kind)
   if (kind === 'tool_call') {
-    cacheStreamToolInput(record?.toolCallId, record?.input, providerSessionId)
+    cacheStreamToolDeclaration(
+      record?.toolCallId,
+      record?.input,
+      record?.toolName,
+      providerSessionId
+    )
   }
   const delta = readString(record?.delta)
   if (!delta) {
@@ -111,7 +131,7 @@ export function zcodeToolUpdatedEvents(
       return child
     }
   }
-  const name = readString(record?.toolName) ?? 'tool'
+  const name = readString(record?.toolName)
   const kind = readString(record?.kind)
   const input = record?.input
   const join = { thread: providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
@@ -174,7 +194,7 @@ function zcodeChildToolEvents(
     if (verdict.kind === 'unroutable') {
       return fallback()
     }
-    const name = readString(record.toolName) ?? 'tool'
+    const name = readString(record.toolName)
     const kind = readString(record.kind)
     const input = record.input
     const producer = verdict.producer
@@ -243,21 +263,24 @@ function zcodeChildFallbackRow(
 
 /** The one card body both paths map: name, input, state and the bounded output, nothing more. */
 function toolCardBody(
-  name: string,
+  name: string | null,
   input: unknown,
   callId: string,
   state: 'running' | 'completed' | 'failed',
   output?: string | null,
   providerSessionId?: string
 ) {
+  // The capture of record (probe 80; the wired 4.1.2 run agrees): parent tool.updated frames
+  // omit the call's input, and the nameless result frame replaces the open body — join the
+  // model stream's cached declaration so the fold sees the edit-tool name and the fields it
+  // reads. Inline inputs and framed names (mirrored child frames) pass through verbatim.
+  const declaration = providerSessionId
+    ? readStreamToolDeclaration(callId, providerSessionId)
+    : undefined
   return {
     kind: 'tool-call' as const,
-    name,
-    // The capture of record (probe 80): parent tool.updated frames omit the call's input —
-    // join the model stream's cached declaration; an inline input (mirrored child frames)
-    // passes through verbatim, exactly as before.
-    input:
-      input ?? (providerSessionId ? readStreamToolInput(callId, providerSessionId) : undefined),
+    name: name ?? declaration?.name ?? 'tool',
+    input: input ?? declaration?.input,
     callId,
     state,
     ...(output ? { output: boundPayload(output, TOOL_OUTPUT_LIMITS) } : {})
