@@ -154,10 +154,17 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
     const runs = this.deps.namingRuns
     return runs
       ? (input) =>
-          runs.generate({
-            prompt: input.prompt,
-            ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
-          })
+          input.textTaskOperation
+            ? runs.generateForOperation({
+                operation: input.textTaskOperation,
+                prompt: input.prompt,
+                ...(input.signal ? { signal: input.signal } : {}),
+                ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
+              })
+            : runs.generate({
+                prompt: input.prompt,
+                ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
+              })
       : undefined
   }
 

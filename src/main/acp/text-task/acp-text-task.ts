@@ -70,6 +70,10 @@ export class AcpTextTasks {
     parent: AbortSignal,
     observeRoot: (connection: AcpStructuredConnection) => void
   ): Promise<string | null> {
+    // ACP/grok tasks are chat-naming only; a generation dispatch names a home-free native arm.
+    if (input.textTaskOperation || !input.accountHome) {
+      return null
+    }
     const { spec } = this.deps
     const namingPrompt = conversationNameTaskPrompt(input.prompt)
     const deadlineAt = Date.now() + SOURCE_CONTROL_GENERATION_TIMEOUT_MS
