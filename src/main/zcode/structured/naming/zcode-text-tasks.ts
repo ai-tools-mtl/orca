@@ -16,6 +16,7 @@ import {
 } from '../credentials/zcode-account-config-push'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
 import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
+import type { TextGenerationOperation } from '../../../text-generation/source-control-text-generation-types'
 
 // One disposable-backend engine for every zcode text task — chat name, branch name, commit
 // message — so the three kinds share one ask table, one wall-clock budget and one reply cap.
@@ -28,6 +29,22 @@ const TEXT_TASK_RUN_TIMEOUT_MS = 90_000
 export const ZCODE_TEXT_TASK_REPLY_MAX_CODE_UNITS = 20_000
 
 export type ZcodeTextTaskKind = 'chatName' | 'branchName' | 'commitMessage'
+
+/** The generation lane's operations mapped onto the shared engine's three task kinds. */
+const KIND_BY_OPERATION: Record<TextGenerationOperation, ZcodeTextTaskKind> = {
+  'conversation-name': 'chatName',
+  'branch-name': 'branchName',
+  'commit-message': 'commitMessage',
+  'pull-request-fields': 'commitMessage',
+  'jira-issue-summary': 'commitMessage',
+  'bot-suggestions': 'commitMessage',
+  'dictation-cleanup': 'commitMessage'
+}
+
+/** The engine kind a lane operation runs as. */
+export function zcodeTextTaskKindOf(operation: TextGenerationOperation): ZcodeTextTaskKind {
+  return KIND_BY_OPERATION[operation]
+}
 
 /** Bounded wire facts of one run (model selection, send shape, reply bound) — never credentials. */
 export type ZcodeTextTaskWireEvent =
