@@ -19,11 +19,14 @@ export type ZcodeSubagentRosterParams = {
   endedLimit: number
 }
 
-/** One live roster row, typed tolerantly — 03-02's live run of record is the field-level truth. */
+/** One live roster row, typed tolerantly — 03-02's live run of record is the field-level truth.
+ *  The legacy row carries no parent field (D-11); a V4 row's `parentToolCallId` would flow into
+ *  the fold's nesting walk without a code change (D-05's reversible swap). */
 export type ZcodeSubagentRunningRow = {
   childSessionId?: string
   agentId?: string
   toolCallId?: string
+  parentToolCallId?: string
   subagentType?: string
   title?: string
   summary?: string
@@ -32,11 +35,12 @@ export type ZcodeSubagentRunningRow = {
   endedAt?: number
 }
 
-/** One ended roster row; `lost` folds to the unknown outcome. */
+/** One ended roster row; `lost` folds to the unknown outcome. Parent reference: see the live row. */
 export type ZcodeSubagentEndedRow = {
   childSessionId?: string
   agentId?: string
   toolCallId?: string
+  parentToolCallId?: string
   subagentType?: string
   title?: string
   summary?: string
