@@ -7,6 +7,11 @@ import {
   parseZcodeModelOption
 } from '../launch/zcode-structured-launch-resolution'
 import { ZcodeCollaborationModes } from './zcode-collaboration-modes'
+import {
+  zcodeBuiltinModelIds,
+  type ZcodeBuiltinTableRead
+} from '../credentials/zcode-account-config-push'
+import { zcodeAccountProviderOfPlain } from '../credentials/zcode-chat-credentials'
 
 // zcode session options: model (`session/setModel`, value `providerId/modelId`), effort (the
 // model's reasoning level, sent on the same setModel), and Build/Plan (`session/setMode`).
@@ -29,6 +34,9 @@ export class ZcodeStructuredOptions {
   private collaborationModes = new ZcodeCollaborationModes()
   /** The level a completed write or the projection last accepted for the current model. */
   private selectedEffort: { modelId: string; level: string } | null = null
+  /** The armed Desktop-login mirror (the launch's builtin table; null until open passes it). */
+  private mirrorTable: ZcodeBuiltinTableRead | null = null
+  private mirrorCredentialsPresent = false
 
   /**
    * The models the account push declared. The backend's `model.available` lists only the live
@@ -62,6 +70,72 @@ export class ZcodeStructuredOptions {
       })
     }
     this.rebuildModels()
+    this.mirrorBuiltinPlanRows()
+  }
+
+  /**
+   * Desktop-login mirror: the route pushes no account snapshot (the runtime owns its account)
+   * and the backend's `model.available` lists only the live selection, so the builtin table the
+   * runtime booted from is what keeps the plan's catalog selectable for its account provider.
+   * The current model lands via a later push than open, so the table is armed here and the pass
+   * re-runs on every identity-carrying update; a push-declared chat is never overwritten.
+   */
+  armBuiltinPlanMirror(table: ZcodeBuiltinTableRead | null, credentialsPresent: boolean): void {
+    this.mirrorTable = table
+    this.mirrorCredentialsPresent = credentialsPresent
+    this.mirrorBuiltinPlanRows()
+  }
+
+  private mirrorBuiltinPlanRows(): void {
+    if (this.mirrorTable === null || this.mirrorCredentialsPresent) {
+      return
+    }
+    const current = parseZcodeModelOption(this.currentModelId ?? '')
+    if (!current) {
+      return
+    }
+    // The bound plain shape (zai-api) holds a single model — the account provider's catalog is
+    // the plan's menu, and the same modelId re-points through the account spelling (the
+    // reference front.go binding: "the builtin zai-api scope holds a single model").
+    const accountProviderId = zcodeAccountProviderOfPlain(current.providerId)
+    const menuProviderId = accountProviderId ?? current.providerId
+    if (accountProviderId !== null && this.currentModelId !== null) {
+      const bound = formatZcodeModelOption({
+        providerId: accountProviderId,
+        modelId: current.modelId
+      })
+      if (this.currentModelId !== bound) {
+        if (this.selectedEffort?.modelId === this.currentModelId) {
+          this.selectedEffort = { modelId: bound, level: this.selectedEffort.level }
+        }
+        this.currentModelId = bound
+        this.rebuildModels()
+      }
+    }
+    if (this.declaredModels.length > 0) {
+      return
+    }
+    this.adoptDeclaredModels(
+      zcodeBuiltinModelIds(this.mirrorTable, menuProviderId).map((modelId) => ({
+        providerId: menuProviderId,
+        modelId
+      }))
+    )
+  }
+
+  /** The bound plain scope's single model is shadowed by its account catalog once mirrored. */
+  private plainScopeShadowed(id: string): boolean {
+    if (this.mirrorTable === null || this.mirrorCredentialsPresent) {
+      return false
+    }
+    const separator = id.indexOf('/')
+    if (separator <= 0) {
+      return false
+    }
+    return (
+      zcodeAccountProviderOfPlain(id.slice(0, separator)) !== null &&
+      this.declaredModels.some((row) => row.modelId === id.slice(separator + 1))
+    )
   }
 
   /** Declared entries keep every plan model selectable; availability entries add rich facts. */
@@ -78,6 +152,9 @@ export class ZcodeStructuredOptions {
     for (const model of this.models) {
       // The model's own reported facts outrank the generic placeholder: a row listing fewer
       // levels than the generic menu is still the authoritative one for that model.
+      if (this.plainScopeShadowed(model.id)) {
+        continue
+      }
       const existing = merged.get(model.id)
       const richer = model.reasoningLevels.length > 0 ? model : (existing ?? model)
       merged.set(model.id, richer)
@@ -105,6 +182,7 @@ export class ZcodeStructuredOptions {
       level && this.currentModelId ? { modelId: this.currentModelId, level } : this.selectedEffort
     const mode = readRecord(record?.mode)
     this.adoptMode(readString(mode?.current))
+    this.mirrorBuiltinPlanRows()
   }
 
   get modelId(): string | null {
