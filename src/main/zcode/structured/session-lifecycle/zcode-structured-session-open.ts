@@ -177,6 +177,9 @@ export async function openZcodeSession(
   adoptSnapshot(session, subscription?.snapshot)
   // Queued frames land before any live event can arrive during the model-write await.
   session.drainEarly()
+  // Desktop-login route: no account push runs — arm the table mirror so the picker keeps the
+  // plan's catalog once the runtime names its current model.
+  session.options.armBuiltinPlanMirror(table, session.deps.credentials !== null)
   // The person's saved model applies to new and resumed sessions alike: zcode's resumed
   // conversations keep their history but re-open on the backend's own last-used model.
   if (session.deps.launch.model) {

@@ -44,6 +44,17 @@ export const ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID: Readonly<Record<string, st
   [ZCODE_PLAN_PROVIDER_IDS.zai]: 'zai-api'
 }
 
+/** The account provider a plain plan shape binds through (the reference front.go binding's
+ *  reverse direction); null for a provider id with no recorded pair. */
+export function zcodeAccountProviderOfPlain(plainProviderId: string): string | null {
+  for (const [accountId, plain] of Object.entries(ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID)) {
+    if (plain === plainProviderId) {
+      return accountId
+    }
+  }
+  return null
+}
+
 export type ZcodeChatCredentials = {
   /** The coding-plan family the key belongs to; the account push entitles exactly it. */
   site: ZcodePlanSite
