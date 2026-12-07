@@ -27,7 +27,9 @@ type BuiltinProviderTable = {
   }
 }
 
-type ReadTable = { table: BuiltinProviderTable; file: string }
+export type ZcodeBuiltinTableRead = { table: BuiltinProviderTable; file: string }
+
+type ReadTable = ZcodeBuiltinTableRead
 
 let tableCache: { key: string; found: ReadTable | null } | null = null
 
