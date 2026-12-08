@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向A · 任务甬道 — Orca 群组房间</title>
+<style>
+  /* ══════ Orca 真实 token（main.css dark + native-chat 派生值）══════ */
+  :root{
+    --background:#ffffff;
+    --foreground:#0a0a0a;
+    --card:#ffffff;
+    --card-foreground:#0a0a0a;
+    --popover:#ffffff;
+    --muted:#f5f5f5;
+    --muted-foreground:#696969;
+    --accent:#f5f5f5;
+    --border:rgb(10 10 10 / 0.08);
+    --input:rgb(10 10 10 / 0.15);
+    --ring:#a1a1a1;
+    --radius:0.625rem;
+
+    /* chat 派生（--chat-canvas = fg 5% 混入 bg；fg/faint/strong 同法） */
+    --chat-canvas:#ffffff;
+    --chat-foreground:#272727;
+    --chat-foreground-strong:#0f0f0f;
+    --chat-foreground-faint:#696969;
+    --chat-user-surface:#f5f5f5;
+    --chat-user-border:rgb(10 10 10 / 0.07);
+    --chat-warning:#e0b34c;
+    --chat-unread:#2563eb;
+    --status-warning:#ca8a04;
+    --workspace-status-progress:#d4a300;
+
+    /* 设计层新增（方向A专用）：运行态用 unread 蓝，避免新色板 */
+    --lane-run:#2563eb;
+    --lane-run-soft:rgba(37,99,235,.08);
+    --lane-done:color-mix(in srgb,#c7a594 55%,var(--border));
+
+    --font-sans:"Geist","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{background:var(--background)}
+  body{
+    font-family:var(--font-sans);color:var(--chat-foreground);font-size:13px;line-height:20px;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{background:rgba(37,99,235,.18);color:var(--chat-foreground-strong)}
+  button{font-family:inherit}
+
+  /* ══════ 页面说明区（非房间）══════ */
+  .brief{max-width:760px;margin:0 auto;padding:32px 24px 20px}
+  .eyebrow{
+    font-family:var(--font-mono);font-size:12px;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--muted-foreground);margin-bottom:8px;
+  }
+  h1{font-size:16px;font-weight:600;color:var(--foreground);margin-bottom:4px}
+  .lede{color:var(--muted-foreground);font-size:14px;line-height:1.55;max-width:52em}
+  .lede b{color:var(--foreground);font-weight:500}
+
+  /* ══════ 房间骨架：tab 条 + chat 画布 + composer ══════ */
+  .app{
+    max-width:920px;margin:18px auto 60px;border:1px solid var(--border);
+    border-radius:10px;overflow:hidden;background:var(--chat-canvas);
+  }
+  .tabbar{
+    display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;
+    background:var(--card);border-bottom:1px solid var(--border);
+  }
+  .tab{
+    display:flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:6px;
+    font-size:12px;color:var(--muted-foreground);
+  }
+  .tab.active{background:var(--muted);color:var(--card-foreground)}
+  .tab .faces{display:flex}
+  .tab .faces i{
+    width:16px;height:16px;border-radius:5px;background:var(--muted);
+    border:1px solid var(--border);margin-left:-5px;
+  }
+  .tab .faces i:first-child{margin-left:0}
+  .tabbar .count{margin-left:auto;font-size:12px;color:var(--muted-foreground)}
+
+  /* ══════ transcript 列 ══════ */
+  .transcript{padding:24px 24px 8px}
+  .col{max-width:46rem;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+
+  /* 楼层容器（方向A：甬道）*/
+  .lane{position:relative;padding-left:24px}
+  .lane::before{
+    content:"";position:absolute;left:7px;top:24px;bottom:10px;width:2px;
+    background:var(--border);border-radius:2px;
+  }
+  .lane.lane-done::before{background:var(--lane-done)}
+  .lane.lane-run::before{
+    background:linear-gradient(to bottom,var(--lane-run) 0%,var(--lane-run) var(--flow,55%),var(--border) var(--flow,55%));
+  }
+  .flow-track{position:absolute;left:4px;width:9px;top:24px;bottom:10px;overflow:hidden;border-radius:4px}
+  .flow-track .runner{
+    position:absolute;left:1px;top:0;width:7px;height:24px;border-radius:4px;
+    background:linear-gradient(to bottom,transparent,var(--lane-run));
+    transform:translateY(-24px);opacity:0;
+    animation:flow 2.8s cubic-bezier(.4,0,.6,1) infinite;
+  }
+  @keyframes flow{0%{transform:translateY(-24px);opacity:0}12%{opacity:1}88%{opacity:1}100%{transform:translateY(var(--travel,300px));opacity:0}}
+  @media (prefers-reduced-motion:reduce){.lane .flowtail{animation:none;display:none}}
+
+  .lane-step{position:relative}
+  .lane-step + .lane-step{margin-top:16px}
+  .lane-step::before{
+    content:"";position:absolute;left:-21px;top:13px;width:8px;height:8px;border-radius:50%;
+    background:var(--chat-canvas);border:2px solid var(--accent);z-index:1;
+  }
+  .lane-step.step-owner::before{background:var(--muted-foreground);border-color:var(--muted-foreground)}
+  .lane-step.step-done::before{border-color:#c7a594;background:#c7a594}
+  .lane-step.step-run::before{border-color:var(--lane-run);background:var(--lane-run);box-shadow:0 0 0 4px var(--lane-run-soft)}
+  .lane-step.step-run::after{
+    content:"";position:absolute;left:-27px;top:7px;width:20px;height:20px;border-radius:50%;
+    border:2px solid var(--lane-run);opacity:.5;animation:pulse 2s ease-out infinite;
+  }
+  @keyframes pulse{0%{transform:scale(.6);opacity:0}30%{opacity:.45}70%{transform:scale(1.2);opacity:0}100%{transform:scale(1.2);opacity:0}}
+  @media (prefers-reduced-motion:reduce){.lane-step.step-run::after{animation:none;opacity:.25;transform:none}}
+
+  /* ══════ 楼层内部 = 真实组件样式 ══════ */
+  .floor{min-width:0}
+  .floor + .floor{margin-top:16px}
+
+  /* owner 气泡（NativeChatUserBubble: right-aligned, max-80%, rounded-xl）*/
+  .owner-row{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+  .owner-bubble{
+    max-width:80%;border:1px solid var(--chat-user-border);background:var(--chat-user-surface);
+    border-radius:12px;padding:10px 14px;font-size:13px;line-height:20px;
+    color:var(--chat-foreground-strong);
+  }
+
+  /* peer 旁白（BotGroupPeerRequestLine: centered 2xs faint）*/
+  .peer-line{text-align:center;font-size:12px;color:var(--chat-foreground-faint);padding:2px 0}
+  .peer-line b{color:var(--chat-foreground);font-weight:400}
+
+  /* turn 状态行（NativeChatWorkingStatus: min-h-8, border-b, tabular-nums）*/
+  .turn{min-width:0}
+  .turn-status{
+    display:flex;align-items:center;gap:4px;min-height:32px;
+    border-bottom:1px solid var(--border);
+    font-size:13px;color:var(--chat-foreground-faint);
+    font-variant-numeric:tabular-nums;
+  }
+  .turn-status .ava{
+    width:24px;height:24px;border-radius:6px;flex:none;margin-right:4px;
+    background:var(--muted);border:1px solid var(--border);
+    display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--foreground);
+  }
+  .turn-status .name{color:var(--chat-foreground);margin-right:4px;font-weight:400}
+  .turn-status .chev{margin-left:2px;display:inline-flex;color:var(--chat-foreground-faint)}
+  .turn-status .acts{margin-left:auto;display:flex;gap:2px}
+  .icon-btn{
+    width:24px;height:24px;border:none;background:none;border-radius:6px;cursor:pointer;
+    display:grid;place-items:center;color:var(--chat-foreground-faint);
+  }
+  .icon-btn:hover{background:rgba(10,10,10,.05);color:var(--chat-foreground-strong)}
+  .icon-btn:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+
+  /* 运行中的 turn：状态行下挂一行 live activity（真实 runLive 文案）*/
+  .live-activity{
+    margin-top:8px;display:flex;align-items:center;gap:8px;
+    background:var(--lane-run-soft);border-radius:6px;padding:7px 10px;
+    font-size:12px;color:var(--chat-foreground-faint);
+  }
+  .live-activity .what{color:var(--chat-foreground)}
+  .live-activity .path{
+    font-family:var(--font-mono);font-size:12px;color:var(--chat-foreground-faint);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;
+  }
+  .live-dot{position:relative;width:8px;height:8px;border-radius:50%;background:var(--lane-run);flex:none}
+  .live-dot::after{
+    content:"";position:absolute;inset:-4px;border-radius:50%;border:1.5px solid var(--lane-run);
+    opacity:.5;animation:pulse 2s ease-out infinite;
+  }
+  @media (prefers-reduced-motion:reduce){.live-dot::after{animation:none;opacity:.3}}
+
+  /* turn 内容行（工具/事项操作）*/
+  .turn-body{padding-top:8px;display:flex;flex-direction:column;gap:6px}
+  .item-line{font-size:13px;color:var(--chat-foreground)}
+  .item-line .verb{color:var(--chat-foreground-faint)}
+  .item-pill{
+    display:inline-flex;align-items:center;gap:5px;max-width:100%;
+    border:1px solid var(--border);background:var(--muted);border-radius:999px;
+    padding:1px 8px;font-size:12px;color:var(--chat-foreground);
+    vertical-align:-1px;
+  }
+  .item-pill i{
+    width:12px;height:12px;border-radius:3px;background:var(--accent);flex:none;
+    display:grid;place-items:center;font-style:normal;
+  }
+  .item-pill i svg{width:8px;height:8px}
+  .inline-code{
+    font-family:var(--font-mono);font-size:12px;background:rgba(10,10,10,.05);
+    border-radius:4px;padding:1px 5px;color:var(--chat-foreground);
+  }
+  .answer{font-size:13px;color:var(--chat-foreground);white-space:pre-wrap}
+  .answer .muted{color:var(--chat-foreground-faint)}
+
+  /* composer（NativeChatComposer 底部）*/
+  .composer{
+    max-width:46rem;margin:8px auto 0;padding:8px 24px 20px;
+  }
+  .composer-box{
+    display:flex;align-items:center;gap:10px;min-height:40px;
+    background:var(--card);border:1px solid var(--border);border-radius:10px;
+    padding:8px 14px;font-size:13px;color:var(--chat-foreground-faint);
+  }
+  .composer-box .send{
+    width:24px;height:24px;border-radius:6px;border:none;cursor:pointer;
+    background:var(--muted);color:var(--muted-foreground);display:grid;place-items:center;
+  }
+
+  /* 图例（页面级，非房间内）*/
+  .legend{
+    display:flex;gap:16px;margin-top:14px;font-size:12px;color:var(--muted-foreground);flex-wrap:wrap;
+  }
+  .legend .item{display:flex;align-items:center;gap:6px}
+  .legend .sw{width:16px;height:3px;border-radius:2px}
+  .legend .sw.run{background:var(--lane-run)}
+  .legend .sw.done{background:var(--lane-done)}
+  .legend .sw.idle{background:var(--accent)}
+
+  /* 右缘运行摘要（设计层）*/
+  .runs{
+    position:fixed;right:20px;top:50%;transform:translateY(-50%);z-index:5;
+    background:var(--popover);border:1px solid var(--border);border-radius:10px;
+    padding:8px 10px;width:236px;box-shadow:0 8px 28px rgba(0,0,0,.12);
+  }
+  .runs h2{
+    font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--muted-foreground);
+    text-transform:uppercase;letter-spacing:.1em;margin:2px 4px 6px;line-height:1.4;
+  }
+  .runs .row{
+    display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+    padding:5px 6px;border:none;border-radius:6px;background:none;cursor:pointer;
+    font-size:12px;line-height:1.5;color:var(--muted-foreground);white-space:nowrap;
+  }
+  .runs .row > span:nth-child(2){overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .runs .row .clock,.runs .row .fin{flex:none}
+  .runs .row:hover{background:var(--muted);color:var(--card-foreground)}
+  .runs .row:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+  .runs .row .ava{width:20px;height:20px;border-radius:5px;font-size:11px}
+  .runs .row .clock{margin-left:auto;font-family:var(--font-mono);font-size:12px;color:var(--lane-run)}
+  .runs .row .fin{margin-left:auto;font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground)}
+
+  .lane-flash{outline:1px solid var(--ring);outline-offset:6px;border-radius:10px}
+
+  .controls{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .chip{
+    font-size:12px;color:var(--muted-foreground);background:var(--card);
+    border:1px solid var(--border);border-radius:999px;padding:4px 12px;cursor:pointer;
+  }
+  .chip:hover{color:var(--card-foreground);border-color:var(--input)}
+  .chip[aria-pressed="true"]{color:var(--card-foreground);background:var(--muted)}
+
+  @media (max-width:1220px){.runs{display:none}}
+  @media (max-width:680px){
+    .brief{padding:20px 16px 12px}
+    .app{margin:12px 16px 40px}
+    .transcript{padding:16px 12px 4px}
+    .composer{padding:8px 12px 14px}
+    .lane{padding-left:18px}
+    .lane-step::before{left:-17px}
+    .lane-step.step-run::after{left:-23px}
+    .owner-bubble{max-width:92%}
+  }
+</style>
+</head>
+<body>
+<div class="brief">
+  <p class="eyebrow">Orca · Bot 群组 · 方向 A</p>
+  <h1>任务甬道 — 房间还原稿 + 甬道层</h1>
+  <p class="lede">
+    在现有房间之上只叠加两处设计：每条请求一根<b>甬道主轴</b>（节点=转手，运行中呼吸、流动），加右缘一块<b>运行摘要</b>。
+  </p>
+  <div class="controls" role="toolbar" aria-label="演示控制">
+    <button class="chip" id="toggle-live" aria-pressed="true">显示进行中活动</button>
+    <button class="chip" id="jump-run">跳到运行中的甬道</button>
+  </div>
+  <div class="legend" aria-hidden="true">
+    <span class="item"><span class="sw run"></span>运行中</span>
+    <span class="item"><span class="sw done"></span>已完成</span>
+    <span class="item"><span class="sw idle"></span>等待</span>
+  </div>
+</div>
+
+<div class="app">
+  <div class="tabbar">
+    <div class="tab active">
+      <span class="faces" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>工作流管理系统</span>
+    </div>
+    <span class="count">3 位成员</span>
+  </div>
+
+  <main class="transcript" aria-label="群组房间">
+    <div class="col">
+
+      <!-- ══ 甬道1：已完成（W2-01 合检闭环）══ -->
+      <section class="lane lane-done" id="lane-1" aria-label="请求：W2-01 待办/已办与审批动作功能块">
+        <div class="lane-step step-owner step-done">
+          <div class="floor owner-row">
+            <div class="owner-bubble">W2-01 继续开发，完成后交给质量验收合检。</div>
+          </div>
+        </div>
+
+        <div class="lane-step step-done">
+          <div class="floor">
+            <p class="peer-line"><b>项目管家</b> 向 <b>开发工程师</b> 提问</p>
+          </div>
+        </div>
+
+        <div class="lane-step step-done">
+          <div class="floor turn">
+            <div class="turn-status">
+              <span class="ava" aria-hidden="true">开</span>
+              <span class="name">开发工程师</span>
+              <span>工作了 9s</span>
+              <span class="chev" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              <span class="acts">
+                <button class="icon-btn" aria-label="回复 开发工程师" title="回复 开发工程师">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                </button>
+              </span>
+            </div>
+            <div class="turn-body">
+              <p class="item-line"><span class="verb">评论了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W2-01 待办/已办与审批动作功能块</span></p>
+              <p class="answer">W2-01 已回交并进入合检：<span class="inline-code">feature/m1-tasks @ c46bcd1</span>，15 个新文件 +2921 行，后端 151/151 全绿，前端四连通过。审查结论出来前分支保持冻结。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="lane-step step-done">
+          <div class="floor">
+            <p class="peer-line"><b>项目管家</b> 向 <b>质量验收</b> 提问</p>
+          </div>
+        </div>
+
+        <div class="lane-step step-done">
+          <div class="floor turn">
+            <div class="turn-status">
+              <span class="ava" aria-hidden="true">质</span>
+              <span class="name">质量验收</span>
+              <span>工作了 1m 40s</span>
+              <span class="chev" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              <span class="acts">
+                <button class="icon-btn" aria-label="回复 质量验收" title="回复 质量验收">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                </button>
+              </span>
+            </div>
+            <div class="turn-body">
+              <p class="answer"><span class="muted">卡 #7 · W2-01 块末合检已派质量验收，先宏观实测、后 Top-Down 静态审查，一次</span> <span class="inline-code">attest --role verify</span> <span class="muted">闭环。</span></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ 甬道2：运行中（你发的帖子 → 管家已应、开发在读文件）══ -->
+      <section class="lane lane-run" id="lane-2" aria-label="请求：有并行开发任务可以并行开发" style="--flow:58%">
+        <span class="flow-track" aria-hidden="true"><span class="runner"></span></span>
+
+        <div class="lane-step step-owner">
+          <div class="floor owner-row">
+            <div class="owner-bubble">有并行开发任务可以并行开发</div>
+          </div>
+        </div>
+
+        <div class="lane-step step-done">
+          <div class="floor turn">
+            <div class="turn-status">
+              <span class="ava" aria-hidden="true">管</span>
+              <span class="name">项目管家</span>
+              <span>工作了 2m 31s</span>
+              <span class="chev" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+              <span class="acts">
+                <button class="icon-btn" aria-label="回复 项目管家" title="回复 项目管家">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                </button>
+              </span>
+            </div>
+            <div class="turn-body">
+              <p class="item-line"><span class="verb">添加了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W2-02 实例列表/详情与审计功能块</span> <span class="verb">并将其移至"等待中"</span></p>
+              <p class="item-line"><span class="verb">添加了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W3-01 发布与任务并发专项</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W3-02 发布前 NFR 专项</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W3-03 三角色端到端验收</span> <span class="verb">并将其移至"等待中"</span></p>
+              <p class="item-line"><span class="verb">评论了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>「工作流管理系统」项目群工作区清单</span></p>
+              <p class="answer">已按可并行要求把 M1 剩余波次一次预登记好，全部挂了依赖、前置关单自动唤醒；已唤醒 开发工程师 与 质量验收 并行开发。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="lane-step step-run" data-live>
+          <div class="floor turn">
+            <div class="turn-status">
+              <span class="ava" aria-hidden="true">开</span>
+              <span class="name">开发工程师</span>
+              <span>已工作 <span data-start="140">2m 20s</span></span>
+              <span class="acts">
+                <button class="icon-btn" aria-label="停止 开发工程师" title="停止 开发工程师">
+                  <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg>
+                </button>
+                <button class="icon-btn" aria-label="回复 开发工程师" title="回复 开发工程师">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                </button>
+              </span>
+            </div>
+            <div class="live-activity">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span class="what">正在使用 2 个工具 · 正在运行 6 条命令 · <span data-live-count>10</span> 个文件读取中</span>
+              <span class="path" title="../WNSystem-c46bcd1/frontend/src/features/execution/tasks/MyTodoPage.vue">…/WNSystem-c46bcd1/frontend/src/features/execution/tasks/MyTodoPage.vue</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="lane-step">
+          <div class="floor">
+            <p class="peer-line">质量验收 · <span style="color:var(--chat-foreground)">排队</span> · 等开发回交</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ 甬道3：独立旁白线（fromItems）══ -->
+      <section class="lane" id="lane-3" aria-label="项目管家读取其事项的更新">
+        <div class="lane-step step-owner">
+          <div class="floor">
+            <p class="peer-line"><b>项目管家</b> 已读取其事项的更新</p>
+          </div>
+        </div>
+        <div class="lane-step step-done">
+          <div class="floor turn">
+            <div class="turn-status">
+              <span class="ava" aria-hidden="true">管</span>
+              <span class="name">项目管家</span>
+              <span>工作了 1s</span>
+              <span class="acts">
+                <button class="icon-btn" aria-label="回复 项目管家" title="回复 项目管家">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                </button>
+              </span>
+            </div>
+            <div class="turn-body">
+              <p class="answer"><span class="muted">已收到 c46bcd1 交付。L0 快照已建（WNSystem-c46bcd1），块末合检卡 #7 已派质量验收。审查结论出来前分支保持冻结、Worker 继续 keep-open；如需返工我会用原卡</span> <span class="inline-code">--delta</span> <span class="muted">续派你。</span></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="composer">
+    <div class="composer-box">
+      <span style="flex:1">@ 或输入消息，发给项目群…</span>
+      <button class="send" aria-label="发送">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- 右缘运行摘要（设计层） -->
+<aside class="runs" aria-label="正在运行">
+  <h2>正在运行 · 1</h2>
+  <button class="row" data-goto="lane-2">
+    <span class="ava" aria-hidden="true" style="background:var(--muted);border:1px solid var(--border);display:grid;place-items:center;font-weight:600;font-size:12px;color:var(--foreground)">开</span>
+    <span>开发工程师 · W2-02</span>
+    <span class="clock" data-start="140">2m 20s</span>
+  </button>
+  <button class="row" data-goto="lane-1">
+    <span class="ava" aria-hidden="true" style="background:var(--muted);border:1px solid var(--border);display:grid;place-items:center;font-weight:600;font-size:12px;color:var(--muted-foreground)">质</span>
+    <span>历史 · W2-01 合检</span>
+    <span class="fin">完成</span>
+  </button>
+</aside>
+
+<script>
+(function(){
+  'use strict';
+  document.querySelectorAll('.flow-track').forEach(function(track){
+    var travel = track.clientHeight + 24;
+    var runner = track.querySelector('.runner');
+    if(runner) runner.style.setProperty('--travel', travel + 'px');
+  });
+  var live = true;
+  setInterval(function(){
+    document.querySelectorAll('[data-start]').forEach(function(el){
+      var s = parseInt(el.getAttribute('data-start'),10)+1;
+      el.setAttribute('data-start',s);
+      var m=Math.floor(s/60), r=s%60;
+      el.textContent = m>0 ? m+'m '+(r<10?'0':'')+r+'s' : r+'s';
+    });
+  },1000);
+
+  var btn = document.getElementById('toggle-live');
+  btn.addEventListener('click', function(){
+    live = !live;
+    btn.setAttribute('aria-pressed', String(live));
+    document.querySelectorAll('[data-live] .live-activity').forEach(function(el){
+      el.style.display = live ? '' : 'none';
+    });
+  });
+
+  var gotoLane = function(id){
+    var lane = document.getElementById(id);
+    if(!lane) return;
+    lane.scrollIntoView({behavior:'smooth', block:'center'});
+    lane.classList.add('lane-flash');
+    setTimeout(function(){ lane.classList.remove('lane-flash'); },1500);
+  };
+  document.querySelectorAll('[data-goto]').forEach(function(el){
+    el.addEventListener('click', function(){ gotoLane(el.getAttribute('data-goto')); });
+  });
+  document.getElementById('jump-run').addEventListener('click', function(){ gotoLane('lane-2'); });
+})();
+</script>
+</body>
+</html>

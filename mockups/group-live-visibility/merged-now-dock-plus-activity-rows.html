@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN" data-zcode-design>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>融合版 · 现在栏 + 活动行 — Orca 群组房间</title>
+<style>
+  /* ══════ Orca 真实 token（main.css dark + native-chat 派生值）══════ */
+  :root{
+    --background:#ffffff;
+    --foreground:#0a0a0a;
+    --card:#ffffff;
+    --card-foreground:#0a0a0a;
+    --popover:#ffffff;
+    --muted:#f5f5f5;
+    --muted-foreground:#696969;
+    --accent:#f5f5f5;
+    --border:rgb(10 10 10 / 0.08);
+    --input:rgb(10 10 10 / 0.15);
+    --ring:#a1a1a1;
+
+    --chat-canvas:#ffffff;
+    --chat-foreground:#272727;
+    --chat-foreground-strong:#0f0f0f;
+    --chat-foreground-faint:#696969;
+    --chat-user-surface:#f5f5f5;
+    --chat-user-border:rgb(10 10 10 / 0.07);
+    --chat-unread:#2563eb;
+    --notice-surface:rgba(255,255,255,.9);
+
+    --font-sans:"Geist","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{background:var(--background)}
+  body{font-family:var(--font-sans);color:var(--chat-foreground);font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased}
+  ::selection{background:rgba(37,99,235,.18);color:var(--chat-foreground-strong)}
+  button{font-family:inherit}
+
+  .brief{max-width:760px;margin:0 auto;padding:32px 24px 20px}
+  .eyebrow{font-family:var(--font-mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted-foreground);margin-bottom:8px}
+  h1{font-size:16px;font-weight:600;line-height:1.5;color:var(--foreground);margin-bottom:4px}
+  .lede{color:var(--muted-foreground);font-size:14px;line-height:1.55;max-width:52em}
+  .lede b{color:var(--foreground);font-weight:500}
+  .controls{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .chip{font-size:12px;color:var(--muted-foreground);background:var(--card);border:1px solid var(--border);border-radius:999px;padding:4px 12px;cursor:pointer}
+  .chip:hover{color:var(--card-foreground);border-color:var(--input)}
+  .chip[aria-pressed="true"]{color:var(--card-foreground);background:var(--muted)}
+
+  .app{position:relative;max-width:920px;margin:18px auto 60px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--chat-canvas)}
+  .tabbar{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;background:var(--card);border-bottom:1px solid var(--border)}
+  .tab{display:flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:6px;font-size:12px;color:var(--muted-foreground)}
+  .tab.active{background:var(--muted);color:var(--card-foreground)}
+  .tab .faces{display:flex}
+  .tab .faces i{width:16px;height:16px;border-radius:5px;background:var(--muted);border:1px solid var(--border);margin-left:-5px}
+  .tabbar .count{margin-left:auto;font-size:12px;color:var(--muted-foreground)}
+
+  /* transcript：滚动容器，Dock 粘底 */
+  .scroller{position:relative}
+  .transcript{padding:24px 24px 8px}
+  .col{max-width:46rem;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+
+  /* ══════ 楼层 = 真实组件样式（无甬道、无节点装饰）══════ */
+  .floor + .floor{margin-top:16px}
+  .owner-row{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+  .owner-bubble{
+    max-width:80%;border:1px solid var(--chat-user-border);background:var(--chat-user-surface);
+    border-radius:12px;padding:10px 14px;font-size:13px;line-height:20px;color:var(--chat-foreground-strong);
+  }
+  .peer-line{text-align:center;font-size:12px;color:var(--chat-foreground-faint);padding:2px 0}
+  .peer-line b{color:var(--chat-foreground);font-weight:400}
+
+  .turn{min-width:0;position:relative}
+  .turn-status{
+    display:flex;align-items:center;gap:4px;min-height:32px;border-bottom:1px solid var(--border);
+    font-size:13px;color:var(--chat-foreground-faint);font-variant-numeric:tabular-nums;
+  }
+  .turn-status .ava{
+    width:24px;height:24px;border-radius:6px;flex:none;margin-right:4px;
+    background:var(--muted);border:1px solid var(--border);
+    display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--foreground);
+  }
+  .turn-status .name{color:var(--chat-foreground);margin-right:4px;font-weight:400}
+  .req-tag{
+    display:inline-flex;align-items:center;gap:4px;max-width:180px;
+    font-size:12px;line-height:1.4;color:var(--muted-foreground);
+    border:1px solid var(--border);border-radius:999px;padding:0 8px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .req-tag svg{flex:none}
+  .turn-status .acts{margin-left:auto;display:flex;gap:2px}
+  .icon-btn{width:24px;height:24px;border:none;background:none;border-radius:6px;cursor:pointer;display:grid;place-items:center;color:var(--chat-foreground-faint)}
+  .icon-btn:hover{background:rgba(10,10,10,.05);color:var(--chat-foreground-strong)}
+  .icon-btn:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+
+  /* 运行中 turn：淡蓝活动行（A）+ 右缘光点锚（B） */
+  .live-activity{
+    margin-top:8px;display:flex;align-items:center;gap:8px;font-size:12px;
+    color:var(--chat-foreground);
+    background:rgba(37,99,235,.06);border-radius:6px;padding:7px 10px;
+  }
+  .live-activity .what b{color:var(--chat-foreground);font-weight:400}
+  .live-activity .path{font-family:var(--font-mono);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .live-dot{position:relative;width:8px;height:8px;border-radius:50%;background:var(--chat-unread);flex:none}
+  .live-dot::after{
+    content:"";position:absolute;inset:-4px;border-radius:50%;border:1.5px solid var(--chat-unread);
+    opacity:0;animation:pulse 2.2s ease-out infinite;
+  }
+  @keyframes pulse{0%{transform:scale(.6);opacity:0}30%{opacity:.4}70%{transform:scale(1.25);opacity:0}100%{transform:scale(1.25);opacity:0}}
+  @media (prefers-reduced-motion:reduce){.live-dot::after{animation:none;opacity:.25;transform:none}}
+  .inline-code{font-family:var(--font-mono);font-size:12px;background:rgba(10,10,10,.05);border-radius:4px;padding:1px 5px}
+  .item-line{font-size:13px;color:var(--chat-foreground)}
+  .item-line .verb{color:var(--chat-foreground-faint)}
+  .item-pill{
+    display:inline-flex;align-items:center;gap:5px;max-width:100%;
+    border:1px solid var(--border);background:var(--muted);border-radius:999px;
+    padding:1px 8px;font-size:12px;color:var(--chat-foreground);vertical-align:-1px;
+  }
+  .item-pill i{width:12px;height:12px;border-radius:3px;background:var(--accent);flex:none;display:grid;place-items:center;font-style:normal}
+  .item-pill i svg{width:8px;height:8px}
+  .answer{font-size:13px;color:var(--chat-foreground);padding-top:8px}
+  .answer .muted{color:var(--chat-foreground-faint)}
+  .turn-body{padding-top:8px;display:flex;flex-direction:column;gap:6px}
+
+  /* 目标楼层定位闪烁 */
+  .flash{animation:flash 1.4s ease}
+  @keyframes flash{0%{background:rgba(37,99,235,.12)}100%{background:transparent}}
+  @media (prefers-reduced-motion:reduce){.flash{animation:none;background:rgba(37,99,235,.12)}}
+
+  /* ══════ 现在 Dock（设计层：框架底栏，IDE 状态栏式，不遮内容）══════ */
+  .now{
+    padding:8px 24px 10px;
+    background:var(--card);border-top:1px solid var(--border);
+  }
+  .now-inner{max-width:46rem;margin:0 auto}
+  .now .label{
+    font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--muted-foreground);
+    text-transform:uppercase;letter-spacing:.1em;margin-bottom:6px;line-height:1.4;
+    display:flex;align-items:center;gap:8px;
+  }
+  .now .label .live-cnt{color:var(--chat-unread)}
+  .now-rows{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+  .now-rows::-webkit-scrollbar{display:none}
+  .now-card{
+    flex:none;display:flex;align-items:center;gap:8px;max-width:300px;
+    background:var(--card);border:1px solid var(--border);border-radius:8px;
+    padding:6px 10px 6px 8px;cursor:pointer;text-align:left;
+    font-size:12px;line-height:1.5;color:var(--muted-foreground);
+  }
+  .now-card.live{border-color:rgba(37,99,235,.35)}
+  .now-card .mid{display:flex;flex-direction:column;min-width:0}
+  .now-card .req{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .now-card:hover{border-color:var(--input);color:var(--card-foreground)}
+  .now-card:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+  .now-card:active{transform:translateY(1px)}
+  .now-card .ava{width:20px;height:20px;border-radius:5px;font-size:11px}
+  .now-card .nm{color:var(--chat-foreground);white-space:nowrap}
+  .now-card .what{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+  .now-card .clock{margin-left:auto;font-family:var(--font-mono);font-size:12px;color:var(--chat-unread);flex:none;padding-left:6px}
+  .now-card .go{flex:none;color:var(--muted-foreground);display:grid;place-items:center}
+
+  /* ══════ 右缘光点轨（设计层）══════ */
+  .edge{position:absolute;right:6px;top:60px;bottom:90px;width:16px;pointer-events:none}
+  .edge .beat{
+    position:absolute;right:4px;width:8px;height:8px;border-radius:50%;
+    background:var(--chat-unread);cursor:pointer;border:none;padding:0;pointer-events:auto;
+    transform:translateY(-50%);box-shadow:0 0 0 4px rgba(37,99,235,.14);
+  }
+  .edge .beat.settled{background:var(--accent);width:6px;height:6px;right:5px;box-shadow:none}
+  .edge .beat:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+  .edge .beat .tip{
+    position:absolute;right:18px;top:50%;transform:translateY(-50%);
+    background:var(--popover);border:1px solid var(--border);border-radius:8px;
+    padding:5px 10px;white-space:nowrap;font-size:12px;line-height:1.5;color:var(--muted-foreground);
+    opacity:0;pointer-events:none;transition:opacity .12s;box-shadow:0 6px 20px rgba(0,0,0,.14);
+  }
+  .edge .beat:hover .tip,.edge .beat:focus-visible .tip{opacity:1}
+  .edge .tip b{color:var(--chat-foreground);font-weight:500}
+
+  .composer{max-width:46rem;margin:8px auto 0;padding:8px 24px 20px}
+  .composer-box{
+    display:flex;align-items:center;gap:10px;min-height:40px;
+    background:var(--card);border:1px solid var(--border);border-radius:10px;
+    padding:8px 14px;font-size:13px;color:var(--chat-foreground-faint);
+  }
+  .composer-box .send{width:24px;height:24px;border-radius:6px;border:none;cursor:pointer;background:var(--muted);color:var(--muted-foreground);display:grid;place-items:center}
+
+  @media (max-width:680px){
+    .brief{padding:20px 16px 12px}
+    .app{margin:12px 16px 40px}
+    .transcript{padding:16px 12px 4px}
+    .now{padding:8px 12px 10px}
+    .composer{padding:8px 12px 14px}
+    .edge{display:none}
+    .owner-bubble{max-width:92%}
+  }
+</style>
+</head>
+<body>
+<div class="brief">
+  <p class="eyebrow">Orca · Bot 群组 · 融合版（B 主体 + A 活动行）</p>
+  <h1>现在栏 + 活动行 — "现在"有固定落点，老楼层的活也看得见</h1>
+  <p class="lede">
+    时间线保持线程装订不动。三处叠加：<b>现在 Dock</b>（底部固定，谁在跑、跑了多久、点击直达）、
+    右缘<b>光点</b>（标出活跃楼层位置，悬停预览）、运行中 turn 楼层内的<b>淡蓝活动行</b>（老位置的执行内容自己"活着"）。
+    每个运行中 turn 的状态行左侧再挂一枚<b>请求徽标</b>，标明它属于哪个请求。
+  </p>
+  <div class="controls" role="toolbar" aria-label="演示控制">
+    <button class="chip" id="pause-clock" aria-pressed="false">暂停计时</button>
+    <span style="font-size:12px;color:var(--muted-foreground)">点 Dock 卡片或光点 → 楼层定位并闪烁</span>
+  </div>
+</div>
+
+<div class="app">
+  <div class="tabbar">
+    <div class="tab active">
+      <span class="faces" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>工作流管理系统</span>
+    </div>
+    <span class="count">3 位成员</span>
+  </div>
+
+  <div class="scroller" id="scroller">
+    <main class="transcript" aria-label="群组房间">
+      <div class="col" style="position:relative">
+
+        <div class="floor owner-row" id="m-1">
+          <div class="owner-bubble">W2-01 继续开发，完成后交给质量验收合检。</div>
+        </div>
+
+        <div class="floor">
+          <p class="peer-line"><b>项目管家</b> 向 <b>开发工程师</b> 提问</p>
+        </div>
+
+        <div class="floor turn" id="m-2">
+          <div class="turn-status">
+            <span class="ava" aria-hidden="true">开</span>
+            <span class="name">开发工程师</span>
+            <span>工作了 9s</span>
+            <span class="acts">
+              <button class="icon-btn" aria-label="回复 开发工程师" title="回复 开发工程师">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="turn-body">
+            <p class="item-line"><span class="verb">评论了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W2-01 待办/已办与审批动作功能块</span></p>
+            <p class="answer">W2-01 已回交并进入合检：<span class="inline-code">feature/m1-tasks @ c46bcd1</span>，15 个新文件 +2921 行，后端 151/151 全绿，前端四连通过。</p>
+          </div>
+        </div>
+
+        <div class="floor owner-row" id="m-3">
+          <div class="owner-bubble">有并行开发任务可以并行开发</div>
+        </div>
+
+        <div class="floor turn" id="m-4">
+          <div class="turn-status">
+            <span class="ava" aria-hidden="true">管</span>
+            <span class="name">项目管家</span>
+            <span>工作了 2m 31s</span>
+            <span class="acts">
+              <button class="icon-btn" aria-label="回复 项目管家" title="回复 项目管家">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="turn-body">
+            <p class="item-line"><span class="verb">添加了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>M1-W2-02 实例列表/详情与审计功能块</span> <span class="verb">并将其移至"等待中"</span></p>
+            <p class="item-line"><span class="verb">评论了</span> <span class="item-pill"><i><svg viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.5"><circle cx="12" cy="12" r="9"/></svg></i>「工作流管理系统」项目群工作区清单</span></p>
+            <p class="answer">已按可并行要求把 M1 剩余波次一次预登记好，全部挂了依赖、前置关单自动唤醒；已唤醒 开发工程师 与 质量验收 并行开发。</p>
+          </div>
+        </div>
+
+        <div class="floor">
+          <p class="peer-line"><b>开发工程师</b> 已读 <b>项目管家</b> 的回复</p>
+        </div>
+
+        <div class="floor turn" id="m-5" data-live>
+          <div class="turn-status">
+            <span class="ava" aria-hidden="true">开</span>
+            <span class="name">开发工程师</span>
+            <span class="req-tag" title="所属请求：有并行开发任务可以并行开发"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/></svg>有并行开发任务可以并行开发</span>
+            <span>已工作 <span data-start="45">45s</span></span>
+            <span class="acts">
+              <button class="icon-btn" aria-label="停止 开发工程师" title="停止 开发工程师">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg>
+              </button>
+              <button class="icon-btn" aria-label="回复 开发工程师" title="回复 开发工程师">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="live-activity">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span class="what"><b>正在读取 10 个文件</b> · 运行 6 条命令 ·</span>
+            <span class="path" title="../WNSystem-c46bcd1/frontend/src/features/execution/tasks/MyTodoPage.vue">…/tasks/MyTodoPage.vue</span>
+          </div>
+        </div>
+
+        <div class="floor turn" id="m-6" data-live>
+          <div class="turn-status">
+            <span class="ava" aria-hidden="true">质</span>
+            <span class="name">质量验收</span>
+            <span class="req-tag" title="所属请求：W2-01 待办/已办与审批动作功能块 合检"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/></svg>W2-01 合检</span>
+            <span>已工作 <span data-start="100">1m 40s</span></span>
+            <span class="acts">
+              <button class="icon-btn" aria-label="停止 质量验收" title="停止 质量验收">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg>
+              </button>
+              <button class="icon-btn" aria-label="回复 质量验收" title="回复 质量验收">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="live-activity">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span class="what"><b>合检 W2-01</b> · 读取 10 个文件 ·</span>
+            <span class="path" title="../WNSystem-c46bcd1/frontend/src/features/execution/tasks/MyTodoPage.vue">…/tasks/MyTodoPage.vue</span>
+          </div>
+        </div>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- 现在 Dock -->
+  <div class="now" id="now-dock">
+      <div class="now-inner">
+        <p class="label">现在 · <span class="live-cnt">2</span> 位成员在工作中</p>
+        <div class="now-rows">
+          <button class="now-card live" data-goto="m-5">
+            <span class="ava" aria-hidden="true" style="background:var(--muted);border:1px solid var(--border);display:grid;place-items:center;font-weight:600;font-size:12px;color:var(--foreground)">开</span>
+            <span class="mid">
+              <span><span class="nm">开发工程师</span> · <span class="what" title="正在读取 MyTodoPage.vue">读取 MyTodoPage.vue…</span></span>
+              <span class="req">↳ 有并行开发任务可以并行开发</span>
+            </span>
+            <span class="clock" data-start="45">45s</span>
+            <span class="go" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+          </button>
+          <button class="now-card live" data-goto="m-6">
+            <span class="ava" aria-hidden="true" style="background:var(--muted);border:1px solid var(--border);display:grid;place-items:center;font-weight:600;font-size:12px;color:var(--foreground)">质</span>
+            <span class="mid">
+              <span><span class="nm">质量验收</span> · <span class="what" title="合检 W2-01 · Top-Down 静态审查">合检 W2-01 · 静态审查</span></span>
+              <span class="req">↳ W2-01 待办/已办与审批动作功能块</span>
+            </span>
+            <span class="clock" data-start="100">1m 40s</span>
+            <span class="go" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右缘光点轨（设计层；位置由 JS 对齐楼层） -->
+    <div class="edge" id="edge">
+      <button class="beat" data-goto="m-5" data-anchor="m-5" aria-label="开发工程师正在工作，跳转">
+        <span class="tip"><b>开发工程师</b> · W2-02 · <span data-start="45">45s</span></span>
+      </button>
+      <button class="beat" data-goto="m-6" data-anchor="m-6" aria-label="质量验收正在工作，跳转">
+        <span class="tip"><b>质量验收</b> · 合检 · <span data-start="100">1m 40s</span></span>
+      </button>
+      <button class="beat settled" data-goto="m-4" data-anchor="m-4" aria-label="项目管家已完成，跳转">
+        <span class="tip"><b>项目管家</b> · 已完成 2m 31s</span>
+      </button>
+      <button class="beat settled" data-goto="m-2" data-anchor="m-2" aria-label="开发工程师已完成，跳转">
+        <span class="tip"><b>开发工程师</b> · 已完成 9s</span>
+      </button>
+    </div>
+  <div class="composer">
+    <div class="composer-box">
+      <span style="flex:1">@ 或输入消息，发给项目群…</span>
+      <button class="send" aria-label="发送">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+      </button>
+    </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var paused = false;
+  var btn = document.getElementById('pause-clock');
+  btn.addEventListener('click', function(){
+    paused = !paused;
+    btn.setAttribute('aria-pressed', String(paused));
+    btn.textContent = paused ? '继续计时' : '暂停计时';
+  });
+
+  setInterval(function(){
+    if(paused) return;
+    document.querySelectorAll('[data-start]').forEach(function(el){
+      var s = parseInt(el.getAttribute('data-start'),10)+1;
+      el.setAttribute('data-start',s);
+      var m=Math.floor(s/60), r=s%60;
+      el.textContent = m>0 ? m+'m '+(r<10?'0':'')+r+'s' : r+'s';
+    });
+  },1000);
+
+  var goto = function(id){
+    var el = document.getElementById(id);
+    if(!el) return;
+    el.scrollIntoView({behavior:'smooth', block:'center'});
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  };
+  document.querySelectorAll('[data-goto]').forEach(function(el){
+    el.addEventListener('click', function(){ goto(el.getAttribute('data-goto')); });
+  });
+
+  // 右缘光点对齐锚楼层的当前位置
+  var align = function(){
+    var scroller = document.getElementById('scroller');
+    var sRect = scroller.getBoundingClientRect();
+    var track = sRect.height;
+    document.querySelectorAll('.beat[data-anchor]').forEach(function(beat){
+      var anchor = document.getElementById(beat.getAttribute('data-anchor'));
+      if(!anchor) return;
+      var aRect = anchor.getBoundingClientRect();
+      var rel = (aRect.top + aRect.height/2 - sRect.top) / Math.max(track,1);
+      beat.style.top = (Math.max(0, Math.min(1, rel))*100) + '%';
+    });
+  };
+  var scroller = document.getElementById('scroller');
+  scroller.addEventListener('scroll', align, {passive:true});
+  window.addEventListener('resize', align);
+  align();
+})();
+</script>
+</body>
+</html>
