@@ -26,7 +26,13 @@ import { manageZcodeSessionMcp } from '../catalog/zcode-mcp'
 import { zcodeCopyConversation, zcodeForkForRewind } from './zcode-structured-session-fork'
 import { dispatchZcodeTurn } from './zcode-structured-session-dispatch'
 import { changeZcodeThreadGoal } from './zcode-structured-session-goal'
+import { DEFAULT_ZCODE_REQUEST_TIMEOUT_MS } from '../../app-server/zcode-app-server-connection'
 import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-session-state'
+
+// The host passes no request timeout, and the connection treats explicit null as unbounded —
+// "bounded by their caller". These runtime operations are that caller: a hung-but-alive child
+// must settle them (the stall watchdog's own roster read carries the same bound).
+const ZCODE_RUNTIME_OPERATION_TIMEOUT_MS = DEFAULT_ZCODE_REQUEST_TIMEOUT_MS
 
 export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdapter {
   private readonly sessions = new Map<string, ZcodeStructuredSession>()
@@ -64,7 +70,11 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
 
   dispatch: StructuredAgentSessionAdapter['dispatch'] = async (input) => {
     const session = this.live(input.sessionId)
-    return dispatchZcodeTurn(session, input, this.deps.requestTimeoutMs ?? null)
+    return dispatchZcodeTurn(
+      session,
+      input,
+      this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS
+    )
   }
 
   answerPrompt: StructuredAgentSessionAdapter['answerPrompt'] = async (input) => {
@@ -96,7 +106,11 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
     try {
       // The write races its own timeout; the caller's signal (app quit) must cut the wait too.
       const write = waitForPromiseWithSignal(
-        session.setOption(input.key, input.value, this.deps.requestTimeoutMs ?? null),
+        session.setOption(
+          input.key,
+          input.value,
+          this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS
+        ),
         input.signal
       )
       return await write
@@ -199,7 +213,7 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
       providerSessionId,
       change: input.change,
       replacesGoal: input.replacesGoal,
-      timeoutMs: this.deps.requestTimeoutMs ?? null,
+      timeoutMs: this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS,
       ...(input.signal ? { signal: input.signal } : {})
     })
     // zcode announces pause/resume/clear to nobody; the confirmed change is what the chat reads.
@@ -220,7 +234,7 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
       await session.connection.request(
         'session/compact',
         { sessionId: session.providerSessionId },
-        { timeoutMs: this.deps.requestTimeoutMs ?? null }
+        { timeoutMs: this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS }
       )
     } catch (error) {
       session.lane?.forgetCommand(input.command.turnId)
