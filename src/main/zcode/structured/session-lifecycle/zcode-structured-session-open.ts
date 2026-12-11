@@ -61,7 +61,8 @@ export async function openZcodeSession(
       session.connection,
       table,
       session.deps.credentials,
-      session.deps.familyGate ?? null
+      session.deps.familyGate ?? null,
+      (session.deps.providerCredentials ?? []).map((row) => row.providerId)
     )
     session.accountPushed = firstPush.pushed
     // A refused push's declared ids are not selectable on this runtime; only a landed push menus them.

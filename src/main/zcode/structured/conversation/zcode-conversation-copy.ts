@@ -99,12 +99,13 @@ async function withZcodeHeadlessConnection<T>(
     }),
     entitledProviderIds: entitledRules.map((rule) => rule.providerId)
   }
+  const servableIds = familyAnswers.providerCredentials.map((row) => row.providerId)
   answer = (ask) => answerHeadlessAsk(connection, ask, input.credentials, familyAnswers)
   for (const ask of earlyAsks.splice(0)) {
     answer(ask)
   }
   try {
-    await pushZcodeAccountConfig(connection, copyTable, input.credentials, familyGate)
+    await pushZcodeAccountConfig(connection, copyTable, input.credentials, familyGate, servableIds)
     const resumed = await connection.request(
       'session/resume',
       { sessionId: input.providerSessionId },
