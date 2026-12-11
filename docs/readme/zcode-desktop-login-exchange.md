@@ -16,6 +16,15 @@ exchange code is never wired and never constructed, and no request reaches `api.
 behaves exactly as it does without this feature. There is no environment-variable override; the
 settings key is the only way to turn the exchange on.
 
+## Desktop login versus a saved plan key
+
+With the switch off (the default), a recognized Desktop login owns the signing: the runtime signs
+turns with its own ZCode sign-in and Orca serves no chat credential. A plan key saved for the
+status-bar usage meters stays exactly that — a usage key; it is not served as the chat's signing
+credential. (This matters because a valid z.ai API key can query usage yet cannot sign
+coding-plan requests — serving it answered turns with "[1113] insufficient balance or no
+resource package".) Without a recognized Desktop login, the stored key serves the chat as before.
+
 ## How to enable it
 
 Set `zcodeDesktopLoginExchangeEnabled: true` in Orca's settings store. Credential resolution then
