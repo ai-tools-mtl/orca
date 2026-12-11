@@ -46,7 +46,7 @@ export async function openZcodeSession(
   // The runtime's `model.available` omits `providerLabel` for personal providers; the config's
   // `providerName` rules keep those rows off bare ids ("new-provider").
   session.options.adoptProviderNames(
-    readZcodePersonalProviderNames(
+    await readZcodePersonalProviderNames(
       session.deps.launch.providerEnv.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
     )
   )
