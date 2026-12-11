@@ -12,7 +12,7 @@ import type {
   SessionOptionSelectChoice
 } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
 import { nativeChatSessionChoiceLabel } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
-import { nativeChatModelDuplicateNameDetails } from '../../../../../../../shared/native-chat/input/session-options/native-chat-model-duplicate-names'
+import { nativeChatModelRowDetails } from '../../../../../../../shared/native-chat/input/session-options/native-chat-model-row-details'
 import {
   nativeChatModelSearchIndex,
   nativeChatModelSearchMatcher,
@@ -93,7 +93,7 @@ export function NativeChatModelCombobox({
     () => resolveModelCliUpdatePrompt(cliUpdate, listedModelIds, query),
     [cliUpdate, listedModelIds, query]
   )
-  const duplicateDetails = nativeChatModelDuplicateNameDetails(
+  const rowDetails = nativeChatModelRowDetails(
     [...sections.rows, ...(sections.legacy?.rows ?? [])],
     (choice) => nativeChatSessionChoiceLabel(choice, say)
   )
@@ -105,7 +105,7 @@ export function NativeChatModelCombobox({
         key={choice.value}
         value={choice.value}
         label={label}
-        detail={duplicateDetails.get(choice.value)}
+        detail={rowDetails.get(choice.value)}
         legacy={Boolean(searching && choice.legacy)}
         current={current}
         disabled={readOnly}

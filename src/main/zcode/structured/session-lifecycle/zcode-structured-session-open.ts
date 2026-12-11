@@ -9,6 +9,7 @@ import {
   pushZcodeAccountConfig,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import { readZcodePersonalProviderNames } from '../credentials/zcode-personal-provider-names'
 import { createStructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
 import { writeZcodeInstructions } from '../launch/zcode-structured-instructions'
 import { zcodeReadOnlyToolAllowlist } from '../prompts/zcode-structured-read-only'
@@ -41,6 +42,13 @@ export async function openZcodeSession(
   }
   const table = readZcodeBuiltinTable(
     session.deps.launch.providerEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
+  )
+  // The runtime's `model.available` omits `providerLabel` for personal providers; the config's
+  // `providerName` rules keep those rows off bare ids ("new-provider").
+  session.options.adoptProviderNames(
+    readZcodePersonalProviderNames(
+      session.deps.launch.providerEnv.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
+    )
   )
   // The Desktop-login exchange's coded refusal joins the same pending capture (credentials
   // resolved null through the outcome form): one say-so row publishes once the lane exists,
@@ -95,8 +103,17 @@ export async function openZcodeSession(
         ...sessionTools(session)
       },
       { timeoutMs: timeout, onReply: throwIfAborted }
-    )) as { session?: unknown } | null
+    )) as { session?: unknown; settings?: unknown } | null
     providerSessionId = readString(readRecord(readRecord(created)?.session)?.sessionId)
+    // The create reply is the registry's full read-back surface (the reference's dialect §8
+    // surface): its `model.available` lists every materialized provider's models — the plan's
+    // account rows, the full plain catalog and the personal providers — while the subscribe
+    // snapshot scopes to the live selection. Adopt it so the picker opens with the whole menu.
+    const createdSettings = readRecord(created?.settings)
+    if (createdSettings) {
+      const model = readRecord(createdSettings.model)
+      session.options.adoptAvailability(model?.available, model?.current)
+    }
   }
   if (!providerSessionId) {
     throw new Error('zcode app-server opened no session id')

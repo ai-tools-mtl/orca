@@ -3,7 +3,10 @@ import { readRecord, readString, readZcodeLevelChoices } from '../catalog/zcode-
 import type { ZcodeModelAvailability } from './zcode-structured-options'
 
 /** Parse one `model.available` entry; rows without a resolvable id are skipped. */
-export function readAvailabilityRow(entry: unknown): ZcodeModelAvailability[] {
+export function readAvailabilityRow(
+  entry: unknown,
+  providerNames?: ReadonlyMap<string, string>
+): ZcodeModelAvailability[] {
   const record = readRecord(entry)
   const ref = readRecord(record?.ref)
   const providerId = readString(ref?.providerId)
@@ -16,9 +19,9 @@ export function readAvailabilityRow(entry: unknown): ZcodeModelAvailability[] {
     {
       id: formatZcodeModelOption({ providerId, modelId }),
       label: readString(record?.label) ?? modelId,
-      ...(readString(record?.providerLabel)
-        ? { providerLabel: readString(record?.providerLabel)! }
-        : {}),
+      // Every row names its provider: the backend's label, else the personal config's name,
+      // else the provider id (the reference picker's modelProviderName fallback).
+      provider: readString(record?.providerLabel) ?? providerNames?.get(providerId) ?? providerId,
       ...(typeof record?.contextWindow === 'number' ? { contextWindow: record.contextWindow } : {}),
       reasoningLevels: readZcodeLevelChoices(reasoning?.levels),
       ...(readString(reasoning?.defaultLevel)

@@ -31,6 +31,7 @@ import {
   resolveZcodeProviderCredentials,
   type ZcodeFamilyAskAnswers
 } from '../credentials/zcode-family-credentials'
+import { readZcodePersonalProviderNames } from '../credentials/zcode-personal-provider-names'
 import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
 import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
@@ -125,6 +126,9 @@ export function createZcodeModelCatalogProbe(
           const probeTable = readZcodeBuiltinTable(
             launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
           )
+          const providerNames = readZcodePersonalProviderNames(
+            launch.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
+          )
           const entitledRules = filterZcodeEntitledRules(
             probeTable ? readZcodeBuiltinAccountRules(probeTable) : [],
             familyGate,
@@ -147,6 +151,7 @@ export function createZcodeModelCatalogProbe(
           // parking the whole budget on a fixed wait (a listing must land while pickers wait).
           const deadline = Date.now() + AGENT_MODEL_CATALOG_PROBE_TIMEOUT_MS
           let subscription: { snapshot?: unknown } | null = null
+          let createdSettings: Record<string, unknown> | null = null
           let lastError: unknown = new Error('zcode catalog probe gave up before opening a session')
           while (Date.now() < deadline) {
             signal?.throwIfAborted()
@@ -185,12 +190,18 @@ export function createZcodeModelCatalogProbe(
                 'session/create',
                 { workspace: { workspacePath: workspace, workspaceKey: workspace } },
                 timeout()
-              )) as { session?: unknown } | null
+              )) as { session?: unknown; settings?: unknown } | null
               const providerSessionId = readString(
                 readRecord(readRecord(created)?.session)?.sessionId
               )
               if (!providerSessionId) {
                 throw new Error('zcode catalog probe opened no session')
+              }
+              // The create reply is the registry's full read-back surface (the reference's
+              // dialect §8 surface): the subscribe snapshot scopes to the live selection.
+              const replySettings = readRecord(readRecord(created)?.settings)
+              if (replySettings) {
+                createdSettings = replySettings
               }
               // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
               subscription = (await connection.request(
@@ -216,15 +227,19 @@ export function createZcodeModelCatalogProbe(
             throw lastError
           }
           assertStructuredAgentResolutionCurrent(runOperation)
-          const settings = readRecord(readRecord(subscription?.snapshot)?.settings)
-          const model = readRecord(settings?.model)
-          // The backend's available names only the live selection; the push's declared ids are
-          // the plan's real menu, and the snapshot's thought level menu covers their efforts.
-          const thought = readRecord(settings?.thoughtLevel)
+          // The create reply carries the registry's full menu; the snapshot only backs it up.
+          const snapSettings = readRecord(readRecord(subscription?.snapshot)?.settings)
+          const settings = createdSettings ?? snapSettings ?? {}
+          const model = readRecord(settings.model) ?? readRecord(snapSettings?.model)
+          // The push's declared ids join the rows the reply lists, and the thought level menu
+          // covers their efforts.
+          const thought =
+            readRecord(settings.thoughtLevel) ?? readRecord(snapSettings?.thoughtLevel)
           const levelChoices = readZcodeLevelChoices(thought?.available)
           const models = readZcodeCatalogModelRows(model?.available, model?.current, {
             declaredModels,
-            fallbackLevels: levelChoices
+            fallbackLevels: levelChoices,
+            providerNames
           })
           if (models.length === 0) {
             throw new AgentModelCatalogUnavailableError({ reason: 'notSignedIn' })

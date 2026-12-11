@@ -6,6 +6,8 @@ export type AgentSessionModelOption = {
   id: string
   label: string
   description?: string
+  /** The provider the model runs through, shown on every picker row; absent means unknown. */
+  provider?: string
   isDefault: boolean
   defaultEffort?: string
   /** Transient display declaration; null is observed unknown, absence supplies no evidence. */
