@@ -27,7 +27,7 @@ import {
   readZcodeBuiltinAccountRules,
   readZcodeBuiltinProviderNames,
   readZcodeBuiltinTable,
-  zcodeBuiltinModelIds
+  zcodeMirroredPlanModels
 } from '../credentials/zcode-account-config-push'
 import {
   resolveZcodeProviderCredentials,
@@ -258,11 +258,8 @@ export function createZcodeModelCatalogProbe(
             ? zcodeAccountProviderOfPlain(currentProviderId)
             : null
           const mirroredDeclared =
-            declaredModels.length === 0 && probeTable !== null && accountProviderId !== null
-              ? zcodeBuiltinModelIds(probeTable, accountProviderId).map((modelId) => ({
-                  providerId: accountProviderId,
-                  modelId
-                }))
+            declaredModels.length === 0 && probeTable !== null && currentProviderId
+              ? zcodeMirroredPlanModels(probeTable, currentProviderId)
               : []
           const models = readZcodeCatalogModelRows(model?.available, model?.current, {
             declaredModels: declaredModels.length > 0 ? declaredModels : mirroredDeclared,
