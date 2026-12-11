@@ -20,7 +20,8 @@ import { zcodeAccountProviderOfPlain } from '../credentials/zcode-chat-credentia
 export type ZcodeModelAvailability = {
   id: string
   label: string
-  providerLabel?: string
+  /** Every row names this: the backend's label, the personal config's name, else the provider id. */
+  provider: string
   contextWindow?: number
   reasoningLevels: { value: string; label: string }[]
   defaultLevel?: string
@@ -30,6 +31,8 @@ export class ZcodeStructuredOptions {
   private models: ZcodeModelAvailability[] = []
   private declaredModels: { providerId: string; modelId: string }[] = []
   private thoughtLevels: { value: string; label: string }[] = []
+  /** Friendly names from the personal provider config, shown before the bare provider ids. */
+  private providerNames: ReadonlyMap<string, string> = new Map()
   private currentModelId: string | null = null
   private collaborationModes = new ZcodeCollaborationModes()
   /** The level a completed write or the projection last accepted for the current model. */
@@ -53,10 +56,16 @@ export class ZcodeStructuredOptions {
     this.rebuildModels()
   }
 
+  /** The personal config's provider names, resolved once at open. */
+  adoptProviderNames(names: ReadonlyMap<string, string>): void {
+    this.providerNames = names
+    this.rebuildModels()
+  }
+
   /** The model registry snapshot a `state.updated` push carried. */
   adoptAvailability(available: unknown, current: unknown): void {
     const entries = Array.isArray(available) ? available : []
-    this.models = entries.flatMap(readAvailabilityRow)
+    this.models = entries.flatMap((entry) => readAvailabilityRow(entry, this.providerNames))
     // `state.updated` names the current model with a `ref` wrapper or directly (probe shape).
     const currentRecord = readRecord(current)
     const currentRef = readRecord(currentRecord?.ref)
@@ -74,11 +83,11 @@ export class ZcodeStructuredOptions {
   }
 
   /**
-   * Desktop-login mirror: the route pushes no account snapshot (the runtime owns its account)
-   * and the backend's `model.available` lists only the live selection, so the builtin table the
-   * runtime booted from is what keeps the plan's catalog selectable for its account provider.
-   * The current model lands via a later push than open, so the table is armed here and the pass
-   * re-runs on every identity-carrying update; a push-declared chat is never overwritten.
+   * The refused/no-op push's mirror (a standalone runtime manages its own account and the
+   * backend's `model.available` lists only the live selection): the builtin table the runtime
+   * booted from keeps its own account provider's catalog selectable. The current model lands
+   * via a later push than open, so the table is armed here and the pass re-runs on every
+   * identity-carrying update; a push-declared chat is never overwritten.
    */
   armBuiltinPlanMirror(table: ZcodeBuiltinTableRead | null, credentialsPresent: boolean): void {
     this.mirrorTable = table
@@ -146,6 +155,7 @@ export class ZcodeStructuredOptions {
       merged.set(id, {
         id,
         label: declared.modelId,
+        provider: this.providerNames.get(declared.providerId) ?? declared.providerId,
         reasoningLevels: this.thoughtLevels
       })
     }
@@ -191,10 +201,9 @@ export class ZcodeStructuredOptions {
 
   /** The picker label of a model id, or its bare model name when nothing lists it. */
   modelLabelOf(id: string | null): string | null {
-    if (!id) {
-      return null
-    }
-    return this.models.find((entry) => entry.id === id)?.label ?? id.split('/').at(-1) ?? id
+    return id
+      ? (this.models.find((entry) => entry.id === id)?.label ?? id.split('/').at(-1) ?? id)
+      : null
   }
 
   get mode(): string | null {
@@ -202,8 +211,7 @@ export class ZcodeStructuredOptions {
   }
 
   private effortOf(modelId: string | null): string | undefined {
-    const found = this.models.find((model) => model.id === modelId)
-    return found?.defaultLevel
+    return this.models.find((model) => model.id === modelId)?.defaultLevel
   }
 
   /** The level the session last accepted for this model, else the model's default. */
@@ -219,7 +227,7 @@ export class ZcodeStructuredOptions {
     const models: AgentSessionModelOption[] = this.models.map((model) => ({
       id: model.id,
       label: model.label,
-      description: model.providerLabel ?? model.id,
+      provider: model.provider,
       isDefault: false,
       ...(model.defaultLevel ? { defaultEffort: model.defaultLevel } : {}),
       efforts: model.reasoningLevels

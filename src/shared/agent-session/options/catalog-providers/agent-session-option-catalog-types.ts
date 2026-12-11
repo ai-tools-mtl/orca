@@ -52,6 +52,8 @@ export type CatalogModel = {
   id: string
   label: string
   description?: string
+  /** The provider the model runs through, shown on every picker row; absent means unknown. */
+  provider?: string
   isDefault?: boolean
   /** The model this listed row runs (Claude's alias `opus` → `claude-opus-5-5`), where the host's listing states it. */
   resolvedModel?: string

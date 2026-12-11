@@ -1,6 +1,6 @@
 import { defaultFilter } from 'cmdk'
 import { modelPickerSections } from '../../../../shared/agent-session/options/model-catalog/legacy-agent-models'
-import { nativeChatModelDuplicateNameDetails } from '../../../../shared/native-chat/input/session-options/native-chat-model-duplicate-names'
+import { nativeChatModelRowDetails } from '../../../../shared/native-chat/input/session-options/native-chat-model-row-details'
 import {
   agentPickerModelMenu,
   agentPickerUsesComposerModelMenu
@@ -269,7 +269,14 @@ export function agentLaunchSetupModelRows(
   legacyExpanded: boolean,
   modelInArguments: boolean
 ) {
-  type Row = { id: string; label: string; description?: string; legacy?: boolean; unlisted?: true }
+  type Row = {
+    id: string
+    label: string
+    description?: string
+    provider?: string
+    legacy?: boolean
+    unlisted?: true
+  }
   const sections = modelPickerSections({
     models,
     current: currentModel,
@@ -288,11 +295,12 @@ export function agentLaunchSetupModelRows(
     !modelInArguments && [...rows, ...shownLegacy].some((row) => row.id === currentModel)
       ? currentModel
       : undefined
-  // Why: identical names (one model from two OMP providers) would hide which provider a pick uses.
-  const details = nativeChatModelDuplicateNameDetails(
+  // Every row names its provider; rows without one fall back to the id only when names collide.
+  const details = nativeChatModelRowDetails(
     [...rows, ...shownLegacy].map((row) => ({
       value: row.id,
       label: row.label,
+      provider: row.provider,
       description: row.description
     })),
     (choice) => choice.label
