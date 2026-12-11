@@ -141,6 +141,7 @@ export function createZcodeModelCatalogProbe(
             }),
             entitledProviderIds: entitledRules.map((rule) => rule.providerId)
           }
+          const servableProviderIds = familyAnswers.providerCredentials.map((row) => row.providerId)
           answer = (request) => answerProbeAsk(connection, request, chatCredentials, familyAnswers)
           for (const request of earlyAsks.splice(0)) {
             answer(request)
@@ -168,6 +169,7 @@ export function createZcodeModelCatalogProbe(
                 probeTable,
                 chatCredentials,
                 familyGate,
+                servableProviderIds,
                 Math.max(1, deadline - Date.now())
               )
               // A refused push leaves only third-party models; advertising account ids the
@@ -179,6 +181,7 @@ export function createZcodeModelCatalogProbe(
                 push.refusedStandaloneAccount ||
                 push.refusedUnsupported ||
                 probeTable === null ||
+                servableProviderIds.length === 0 ||
                 (chatCredentials === null && familyGate === null)
               if (!pushSettled) {
                 throw new Error('zcode account push did not land yet')

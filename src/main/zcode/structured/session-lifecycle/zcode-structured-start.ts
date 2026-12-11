@@ -118,6 +118,7 @@ export async function startZcodeStructuredSession(input: {
         table,
         chatCredentials,
         familyGate,
+        providerCredentials.map((row) => row.providerId),
         STORAGE_READY_ATTEMPT_TIMEOUT_MS
       ),
     acquire.signal
