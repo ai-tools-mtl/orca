@@ -10,7 +10,6 @@ import {
 } from '../../desktop/zcode-desktop-exchange'
 import { discoverZcodeDesktopInstall } from '../../desktop/zcode-desktop-discovery'
 import {
-  resolveZcodeDesktopFamilyGate,
   resolveZcodeDesktopLogin,
   resolveZcodeDesktopLoginToken,
   type ZcodeDesktopLoginRecognition
@@ -45,6 +44,22 @@ export const ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID: Readonly<Record<string, st
   [ZCODE_PLAN_PROVIDER_IDS.zai]: 'zai-api'
 }
 
+/** The stored plan key's plain provider per site: only zai has a recorded plain id ('zai-api');
+ *  any other site's stored key keeps its usage-meter role only. */
+const ZCODE_PLAIN_PROVIDER_BY_SITE: Partial<Record<ZcodePlanSite, string>> = { zai: 'zai-api' }
+
+/** The stored Orca plan key typed as a PLAIN credential — never as the account/plan provider
+ *  (a usage API key cannot sign coding-plan requests; the plan is served by plan-typed
+ *  credentials only). The site defaults to zai, the settings client's own default. */
+export function storedPlanKeyCredential(
+  apiKey: string,
+  site: ZcodePlanSite | undefined
+): ZcodeChatCredentials | null {
+  const resolvedSite: ZcodePlanSite = site ?? 'zai'
+  const plainProviderId = ZCODE_PLAIN_PROVIDER_BY_SITE[resolvedSite]
+  return plainProviderId ? { site: resolvedSite, apiKey, providerId: plainProviderId } : null
+}
+
 /** The account provider a plain plan shape binds through (the reference front.go binding's
  *  reverse direction); null for a provider id with no recorded pair. */
 export function zcodeAccountProviderOfPlain(plainProviderId: string): string | null {
@@ -57,7 +72,8 @@ export function zcodeAccountProviderOfPlain(plainProviderId: string): string | n
 }
 
 export type ZcodeChatCredentials = {
-  /** The coding-plan family the key belongs to; the account push entitles exactly it. */
+  /** The plan site the credential belongs to. A plan-typed credential carries its account
+   *  provider id (the account push entitles exactly it); a stored plain key carries `zai-api`. */
   site: ZcodePlanSite
   apiKey: string
   providerId: string
@@ -98,20 +114,14 @@ export type ZcodeChatCredentialOutcome = {
 export async function resolveZcodeChatCredentialOutcome(
   source: ZcodeChatAccountSource = {}
 ): Promise<ZcodeChatCredentialOutcome> {
-  // Desktop-login parity: when the runtime's own sign-in covers the plan, the chat signs with
-  // it and Orca serves no credential. The stored key keeps its status-bar role — serving it
-  // here was the field trap: a valid usage-meter API key cannot sign coding-plan requests and
-  // answered every turn with "[1113] insufficient balance or no resource package". The
-  // deliberately enabled exchange (the isolated-posture override) keeps the stored-first order.
-  if (source.exchangeEnabled !== true && (await desktopLoginCoversPlan())) {
-    return { credentials: null, exchangeRefusal: null }
-  }
+  // The stored Orca plan key is a plain zai-api credential, never a coding-plan credential (the
+  // field evidence: a valid usage key answers 1113 on coding-plan requests). It serves the plain
+  // provider only; the plan is signed by the runtime's own Desktop login, the v2 credential or
+  // the exchange token. No legacy plan typing is kept.
   const apiKey = await readZcodePlanApiKeyOrNull()
-  if (apiKey && source.site) {
-    return {
-      credentials: { site: source.site, apiKey, providerId: zcodePlanProviderId(source.site) },
-      exchangeRefusal: null
-    }
+  const storedPlainKey = apiKey ? storedPlanKeyCredential(apiKey, source.site) : null
+  if (storedPlainKey !== null) {
+    return { credentials: storedPlainKey, exchangeRefusal: null }
   }
   const v2 = readZcodeV2PlanCredential(localZcodeCredentialHost())
   // An explicit settings site is the connected plan; a v2 credential for the other family would
@@ -123,14 +133,6 @@ export async function resolveZcodeChatCredentialOutcome(
         apiKey: v2.apiKey,
         providerId: providerIdOfBaseUrl(v2.baseUrl)
       },
-      exchangeRefusal: null
-    }
-  }
-  if (apiKey) {
-    // A stored key without a named site keeps the mainland default the settings UI uses.
-    const site: ZcodePlanSite = source.site ?? 'bigmodel'
-    return {
-      credentials: { site, apiKey, providerId: zcodePlanProviderId(site) },
       exchangeRefusal: null
     }
   }
@@ -236,22 +238,6 @@ async function resolveZcodeDesktopRuntimeVersion(): Promise<string | null> {
   return winner.kind === 'appimage'
     ? winner.version
     : readBundledZcodeAppVersion(winner.runtimePath)
-}
-
-/** The Desktop-login presence rule: a family the gate shows with an oauth login and a selected
- *  non-apiKey connection kind means the runtime's own sign-in owns the plan. Presence shapes
- *  only — no token, no key material. */
-async function desktopLoginCoversPlan(): Promise<boolean> {
-  const gate = await resolveZcodeDesktopFamilyGate()
-  if (gate === null) {
-    return false
-  }
-  return Object.entries(gate.kindByFamily).some(
-    ([family, kind]) =>
-      kind.length > 0 &&
-      gate.modesByFamily[family] !== 'apiKey' &&
-      gate.tokenFamilies.includes(family)
-  )
 }
 
 async function readZcodePlanApiKeyOrNull(): Promise<string | null> {

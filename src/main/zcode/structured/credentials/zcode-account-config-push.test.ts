@@ -122,6 +122,14 @@ describe('filterZcodeEntitledRules', () => {
     ).toEqual(['account:zai-individual-coding-plan'])
   })
 
+  it('never treats a plain zai-api credential as the connected plan', () => {
+    expect(
+      filterZcodeEntitledRules(readZcodeBuiltinAccountRules(TABLE), GATE, 'zai-api').map(
+        (rule) => rule.providerId
+      )
+    ).toEqual(['account:zai-individual-coding-plan', 'account:bigmodel-start-plan'])
+  })
+
   it('keeps the connected plan even with no gate and no table rule for it', () => {
     const connected: readonly ZcodeBuiltinAccountRule[] = filterZcodeEntitledRules(
       [],
