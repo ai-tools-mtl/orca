@@ -7,6 +7,7 @@ import { installZcodeJournalSecretSieve } from '../../desktop/zcode-journal-secr
 import { ZcodeAppServerUnsupportedError } from '../../app-server/zcode-app-server-errors'
 import {
   pushZcodeAccountConfig,
+  readZcodeBuiltinProviderNames,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
 import { readZcodePersonalProviderNames } from '../credentials/zcode-personal-provider-names'
@@ -46,9 +47,12 @@ export async function openZcodeSession(
   // The runtime's `model.available` omits `providerLabel` for personal providers; the config's
   // `providerName` rules keep those rows off bare ids ("new-provider").
   session.options.adoptProviderNames(
-    await readZcodePersonalProviderNames(
-      session.deps.launch.providerEnv.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
-    )
+    new Map([
+      ...(await readZcodePersonalProviderNames(
+        session.deps.launch.providerEnv.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
+      )),
+      ...(table ? readZcodeBuiltinProviderNames(table) : new Map<string, string>())
+    ])
   )
   // The Desktop-login exchange's coded refusal joins the same pending capture (credentials
   // resolved null through the outcome form): one say-so row publishes once the lane exists,
