@@ -230,6 +230,7 @@ export async function pushZcodeAccountConfig(
   table: ReadTable | null,
   credentials: ZcodeChatCredentials | null,
   gate: ZcodeDesktopFamilyGate | null = null,
+  servableProviderIds?: readonly string[],
   timeoutMs = 10_000
 ): Promise<{
   pushed: boolean
@@ -240,11 +241,16 @@ export async function pushZcodeAccountConfig(
   if (!table) {
     return NO_PUSH
   }
-  const entitledRules = filterZcodeEntitledRules(
+  const gateEntitled = filterZcodeEntitledRules(
     readZcodeBuiltinAccountRules(table),
     gate,
     credentials ? zcodePlanProviderId(credentials.site) : null
   )
+  // A rule this host can serve no key for is omitted: declaring it would arm runtime-header asks
+  // the host cannot answer, and the runtime's own Desktop login already owns that provider.
+  const entitledRules = servableProviderIds
+    ? gateEntitled.filter((rule) => servableProviderIds.includes(rule.providerId))
+    : gateEntitled
   if (entitledRules.length === 0) {
     return NO_PUSH
   }

@@ -238,7 +238,13 @@ export class ZcodeTextTasks {
         timeoutMs: Math.max(1, deadline - Date.now()),
         onReply: () => attempt.signal.throwIfAborted()
       })
-      const push = await pushZcodeAccountConfig(connection, taskTable, chatCredentials, familyGate)
+      const push = await pushZcodeAccountConfig(
+        connection,
+        taskTable,
+        chatCredentials,
+        familyGate,
+        familyAnswers.providerCredentials.map((row) => row.providerId)
+      )
       if (!push.pushed) {
         return null
       }
