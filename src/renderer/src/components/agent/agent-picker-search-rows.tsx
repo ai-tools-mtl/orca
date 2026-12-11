@@ -131,7 +131,7 @@ export function AgentPickerSearchResults({
   const highlight = (text: string) => (
     <HighlightedText text={text} matchRanges={matchRanges(text, pattern)} />
   )
-  const details = duplicateResultDetails(results)
+  const details = resultDetails(results)
   return (
     <>
       {agents.map((candidate) => (
@@ -216,8 +216,8 @@ const matchRanges = (text: string, pattern: RegExp | null): MatchRange[] =>
       }))
     : []
 
-/** One agent's results that share a visible name (one model from two providers) show their source. */
-function duplicateResultDetails(
+/** Every result names its provider; rows without one show the id only when names collide. */
+function resultDetails(
   results: readonly AgentPickerSetup[]
 ): ReadonlyMap<AgentPickerSetup, string> {
   const key = (setup: AgentPickerSetup) =>
@@ -227,9 +227,15 @@ function duplicateResultDetails(
     counts.set(key(setup), (counts.get(key(setup)) ?? 0) + 1)
   }
   return new Map(
-    results
-      .filter((setup) => (counts.get(key(setup)) ?? 0) > 1)
-      .map((setup) => [setup, setup.model.description?.trim() || setup.model.id])
+    results.flatMap((setup) => {
+      const provider = setup.model.provider?.trim()
+      const detail = provider
+        ? provider
+        : (counts.get(key(setup)) ?? 0) > 1
+          ? setup.model.description?.trim() || setup.model.id
+          : undefined
+      return detail ? [[setup, detail] as const] : []
+    })
   )
 }
 
