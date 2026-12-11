@@ -109,7 +109,9 @@ function EffortLevels({
   const off = !descriptor.settable || isReadOnlySessionOptionValue(descriptor)
   const level = ultracodeOn
     ? effortLevelUnderUltracode(stops, remembered)
-    : (current ?? stops.find((stop) => stop.value === TEXT_ACTION_DEFAULT_MODEL)?.value)
+    : (current ??
+      stops.find((stop) => stop.value === TEXT_ACTION_DEFAULT_MODEL)?.value ??
+      (stops.length === 1 ? stops[0]!.value : undefined))
   const reason = nativeChatSessionOptionDisabledReason(descriptor.disabledReason, say)
   // A value no row offers, e.g. effort set by Arguments, is named rather than left unchecked.
   const unlisted = ultracodeOn
