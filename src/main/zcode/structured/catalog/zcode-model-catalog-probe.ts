@@ -25,7 +25,9 @@ import {
   filterZcodeEntitledRules,
   pushZcodeAccountConfig,
   readZcodeBuiltinAccountRules,
-  readZcodeBuiltinTable
+  readZcodeBuiltinProviderNames,
+  readZcodeBuiltinTable,
+  zcodeBuiltinModelIds
 } from '../credentials/zcode-account-config-push'
 import {
   resolveZcodeProviderCredentials,
@@ -34,7 +36,10 @@ import {
 import { readZcodePersonalProviderNames } from '../credentials/zcode-personal-provider-names'
 import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
 import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
-import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import {
+  zcodeAccountProviderOfPlain,
+  type ZcodeChatCredentials
+} from '../credentials/zcode-chat-credentials'
 import {
   readRecord,
   readString,
@@ -126,9 +131,12 @@ export function createZcodeModelCatalogProbe(
           const probeTable = readZcodeBuiltinTable(
             launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
           )
-          const providerNames = await readZcodePersonalProviderNames(
-            launch.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
-          )
+          const providerNames = new Map([
+            ...(await readZcodePersonalProviderNames(
+              launch.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
+            )),
+            ...(probeTable ? readZcodeBuiltinProviderNames(probeTable) : new Map<string, string>())
+          ])
           const entitledRules = filterZcodeEntitledRules(
             probeTable ? readZcodeBuiltinAccountRules(probeTable) : [],
             familyGate,
@@ -235,33 +243,55 @@ export function createZcodeModelCatalogProbe(
           const settings = createdSettings ?? snapSettings ?? {}
           const model = readRecord(settings.model) ?? readRecord(snapSettings?.model)
           // The push's declared ids join the rows the reply lists, and the thought level menu
-          // covers their efforts.
+          // covers their efforts. With no host push (the Desktop-login route) the table's own
+          // account catalog mirrors in — the session-side mirror's probe twin: the runtime
+          // materializes its own account provider on the first setModel, so the plan rows stay
+          // selectable without a host push.
           const thought =
             readRecord(settings.thoughtLevel) ?? readRecord(snapSettings?.thoughtLevel)
           const levelChoices = readZcodeLevelChoices(thought?.available)
+          const current = readRecord(model?.current)
+          // `settings.model.current` carries providerId/modelId directly (no `ref` wrapper).
+          const currentProviderId = readString(current?.providerId)
+          const currentModelId = readString(current?.modelId)
+          const accountProviderId = currentProviderId
+            ? zcodeAccountProviderOfPlain(currentProviderId)
+            : null
+          const mirroredDeclared =
+            declaredModels.length === 0 && probeTable !== null && accountProviderId !== null
+              ? zcodeBuiltinModelIds(probeTable, accountProviderId).map((modelId) => ({
+                  providerId: accountProviderId,
+                  modelId
+                }))
+              : []
           const models = readZcodeCatalogModelRows(model?.available, model?.current, {
-            declaredModels,
+            declaredModels: declaredModels.length > 0 ? declaredModels : mirroredDeclared,
             fallbackLevels: levelChoices,
             providerNames
           })
           if (models.length === 0) {
             throw new AgentModelCatalogUnavailableError({ reason: 'notSignedIn' })
           }
-          const current = readRecord(model?.current)
-          // `settings.model.current` carries providerId/modelId directly (no `ref` wrapper).
           const currentId =
-            readString(current?.providerId) && readString(current?.modelId)
-              ? `${readString(current?.providerId)}/${readString(current?.modelId)}`
+            currentProviderId && currentModelId
+              ? `${currentProviderId}/${currentModelId}`
               : undefined
+          // The plan row is the account spelling of the same model (the reference front.go
+          // binding): the launch binds through the account provider, which the runtime
+          // materializes from its own sign-in.
+          const configuredId =
+            accountProviderId && currentModelId
+              ? `${accountProviderId}/${currentModelId}`
+              : currentId
           const currentEffort = readString(readRecord(current?.options)?.reasoningLevel)
           return {
             models,
             origin: 'probe',
             complete: true,
-            ...(currentId
+            ...(configuredId
               ? {
                   configured: {
-                    model: currentId,
+                    model: configuredId,
                     ...(currentEffort ? { effort: currentEffort } : {})
                   }
                 }

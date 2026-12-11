@@ -19,6 +19,8 @@ import type { ZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitle
 
 type BuiltinProviderRule = {
   providerId?: string
+  /** The table's own friendly provider name (the picker label). */
+  providerName?: string
   config?: {
     visibility?: string
     access?: { type?: string; mode?: string; accountType?: string }
@@ -109,6 +111,21 @@ export function readZcodeBuiltinAccountRules(found: ReadTable): readonly ZcodeBu
       }
     ]
   })
+}
+
+/** providerId → the builtin table's own `providerName` (the friendly picker label of an account
+ *  provider the host did not push); empty names and entries equal to the id are skipped. */
+export function readZcodeBuiltinProviderNames(found: ReadTable): ReadonlyMap<string, string> {
+  const rules = found.table.config?.providerConfigRules?.providerRules ?? []
+  const names = new Map<string, string>()
+  for (const rule of rules) {
+    const providerId = readString(rule?.providerId)
+    const providerName = readString(rule?.providerName)?.trim()
+    if (providerId && providerName && providerName !== providerId) {
+      names.set(providerId, providerName)
+    }
+  }
+  return names
 }
 
 /** The models the builtin table declares for `providerId`; absent means the push omits them.
