@@ -10,6 +10,7 @@ import {
 } from '../../desktop/zcode-desktop-exchange'
 import { discoverZcodeDesktopInstall } from '../../desktop/zcode-desktop-discovery'
 import {
+  resolveZcodeDesktopFamilyGate,
   resolveZcodeDesktopLogin,
   resolveZcodeDesktopLoginToken,
   type ZcodeDesktopLoginRecognition
@@ -97,6 +98,14 @@ export type ZcodeChatCredentialOutcome = {
 export async function resolveZcodeChatCredentialOutcome(
   source: ZcodeChatAccountSource = {}
 ): Promise<ZcodeChatCredentialOutcome> {
+  // Desktop-login parity: when the runtime's own sign-in covers the plan, the chat signs with
+  // it and Orca serves no credential. The stored key keeps its status-bar role — serving it
+  // here was the field trap: a valid usage-meter API key cannot sign coding-plan requests and
+  // answered every turn with "[1113] insufficient balance or no resource package". The
+  // deliberately enabled exchange (the isolated-posture override) keeps the stored-first order.
+  if (source.exchangeEnabled !== true && (await desktopLoginCoversPlan())) {
+    return { credentials: null, exchangeRefusal: null }
+  }
   const apiKey = await readZcodePlanApiKeyOrNull()
   if (apiKey && source.site) {
     return {
@@ -227,6 +236,22 @@ async function resolveZcodeDesktopRuntimeVersion(): Promise<string | null> {
   return winner.kind === 'appimage'
     ? winner.version
     : readBundledZcodeAppVersion(winner.runtimePath)
+}
+
+/** The Desktop-login presence rule: a family the gate shows with an oauth login and a selected
+ *  non-apiKey connection kind means the runtime's own sign-in owns the plan. Presence shapes
+ *  only — no token, no key material. */
+async function desktopLoginCoversPlan(): Promise<boolean> {
+  const gate = await resolveZcodeDesktopFamilyGate()
+  if (gate === null) {
+    return false
+  }
+  return Object.entries(gate.kindByFamily).some(
+    ([family, kind]) =>
+      kind.length > 0 &&
+      gate.modesByFamily[family] !== 'apiKey' &&
+      gate.tokenFamilies.includes(family)
+  )
 }
 
 async function readZcodePlanApiKeyOrNull(): Promise<string | null> {
