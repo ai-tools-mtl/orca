@@ -3,6 +3,7 @@ import {
   buildZcodeAccountConfigPayload,
   filterZcodeEntitledRules,
   readZcodeBuiltinAccountRules,
+  zcodeMirroredPlanModels,
   type ZcodeBuiltinAccountRule
 } from './zcode-account-config-push'
 import type { ZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
@@ -191,5 +192,19 @@ describe('buildZcodeAccountConfigPayload', () => {
     expect(payload.providers).toEqual({
       'account:zai-individual-coding-plan': { access: { type: 'zhipu-account', entitled: true } }
     })
+  })
+})
+
+describe('zcodeMirroredPlanModels', () => {
+  // The start-screen picker's plan rows come from here when no host push ran (the Desktop-login
+  // route); a silent empty here is what removed "Z.AI Individual Coding Plan" from the picker.
+  it('mirrors the account catalog for a plain selection and nothing for an unknown id', () => {
+    expect(zcodeMirroredPlanModels(TABLE, 'zai-api')).toEqual([
+      { providerId: 'account:zai-individual-coding-plan', modelId: 'GLM-5.3' },
+      { providerId: 'account:zai-individual-coding-plan', modelId: 'GLM-5.3-Flash' }
+    ])
+    expect(zcodeMirroredPlanModels(TABLE, 'account:zai-individual-coding-plan')).toEqual([])
+    expect(zcodeMirroredPlanModels(TABLE, 'nonexistent-api')).toEqual([])
+    expect(zcodeMirroredPlanModels(TABLE, null)).toEqual([])
   })
 })
