@@ -1,19 +1,27 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readNodeFileWithinLimit } from '../../../../shared/file-content/node-bounded-file-reader'
 import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
+
+/** The bundled personal provider config is a small JSON document; bound the read. */
+const MAX_PERSONAL_PROVIDER_CONFIG_BYTES = 8 * 1024 * 1024
 
 /**
  * providerId → friendly name from the personal provider config's `providerName` rules. The
  * backend's `model.available` omits `providerLabel` for personal providers, so this is what
  * keeps their rows off bare ids ("new-provider"). Tolerant: any unreadable shape yields no names.
  */
-export function readZcodePersonalProviderNames(file: string | null): ReadonlyMap<string, string> {
+export async function readZcodePersonalProviderNames(
+  file: string | null
+): Promise<ReadonlyMap<string, string>> {
   const path = file?.trim() ? file.trim() : null
-  if (!path || !existsSync(path)) {
+  if (!path) {
     return new Map()
   }
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
+    const { buffer } = await readNodeFileWithinLimit(path, MAX_PERSONAL_PROVIDER_CONFIG_BYTES, {
+      regularFileOnly: true
+    })
+    parsed = JSON.parse(buffer.toString('utf8'))
   } catch {
     return new Map()
   }
