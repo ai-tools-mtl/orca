@@ -1453,7 +1453,7 @@
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-start.ts # one-shot table read on session start
 1 src/main/zcode/structured/zcode-runtime-metadata.ts # one-shot command capability read
 3 src/main/zcode/zcode-plan-credential-commands.ts
-3 src/main/zcode/zcode-v2-plan-credentials.ts
+5 src/main/zcode/zcode-v2-plan-credentials.ts # +2: readZcodeV2ProviderApiKey shares the sync managed-key getter — one session-open family answer (one-shot)
 2 src/shared/agent-hook-listener/command-code-transcript.ts
 3 src/shared/agent-hook-listener/grok-result-discovery.ts
 1 src/shared/agent-hook-listener/normalization/normalize-hook-payload.ts
