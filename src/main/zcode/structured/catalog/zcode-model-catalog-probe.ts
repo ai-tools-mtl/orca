@@ -126,7 +126,7 @@ export function createZcodeModelCatalogProbe(
           const probeTable = readZcodeBuiltinTable(
             launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
           )
-          const providerNames = readZcodePersonalProviderNames(
+          const providerNames = await readZcodePersonalProviderNames(
             launch.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
           )
           const entitledRules = filterZcodeEntitledRules(
