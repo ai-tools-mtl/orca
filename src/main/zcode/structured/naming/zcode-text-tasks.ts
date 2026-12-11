@@ -15,9 +15,17 @@ import type {
 import { zcodeHeadlessLaunch } from '../launch/zcode-headless-launch'
 import { zcodeDesktopEnvKeys } from '../launch/zcode-structured-launch-resolution'
 import {
+  filterZcodeEntitledRules,
   pushZcodeAccountConfig,
+  readZcodeBuiltinAccountRules,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import {
+  resolveZcodeProviderCredentials,
+  type ZcodeFamilyAskAnswers
+} from '../credentials/zcode-family-credentials'
+import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
+import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
 import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
 import type { TextGenerationOperation } from '../../../text-generation/source-control-text-generation-types'
@@ -141,6 +149,22 @@ export class ZcodeTextTasks {
       { commandSettings: this.deps.resolveCommandSettings?.() }
     )
     this.deps.observe?.({ stage: 'launch', command: launch.command, argsCount: launch.args.length })
+    // The same gate-and-family wiring a chat session starts with: the push declares every
+    // entitled provider, and each family's ask is answered with its own key.
+    const familyGate = await resolveZcodeDesktopFamilyGate()
+    const taskTable = readZcodeBuiltinTable(launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
+    const entitledRules = filterZcodeEntitledRules(
+      taskTable ? readZcodeBuiltinAccountRules(taskTable) : [],
+      familyGate,
+      chatCredentials?.providerId ?? null
+    )
+    const familyAnswers = {
+      providerCredentials: await resolveZcodeProviderCredentials({
+        credentials: chatCredentials,
+        rules: entitledRules
+      }),
+      entitledProviderIds: entitledRules.map((rule) => rule.providerId)
+    }
     let reply = ''
     let replyTruncated = false
     /** The last cap cut dropped a trailing high surrogate — its low half opens the next delta. */
@@ -165,7 +189,7 @@ export class ZcodeTextTasks {
       {
         onServerRequest: (request) =>
           connection
-            ? this.answerAsk(connection, request, chatCredentials)
+            ? this.answerAsk(connection, request, chatCredentials, familyAnswers)
             : asksBeforeSpawn.push(request),
         onNotification: (method, params) => {
           if (method !== 'session/event') {
@@ -206,7 +230,7 @@ export class ZcodeTextTasks {
     })
     connection = handle
     for (const request of asksBeforeSpawn.splice(0)) {
-      this.answerAsk(connection, request, chatCredentials)
+      this.answerAsk(connection, request, chatCredentials, familyAnswers)
     }
     try {
       const deadline = Date.now() + TEXT_TASK_RUN_TIMEOUT_MS
@@ -214,8 +238,7 @@ export class ZcodeTextTasks {
         timeoutMs: Math.max(1, deadline - Date.now()),
         onReply: () => attempt.signal.throwIfAborted()
       })
-      const table = readZcodeBuiltinTable(launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
-      const push = await pushZcodeAccountConfig(connection, table, chatCredentials)
+      const push = await pushZcodeAccountConfig(connection, taskTable, chatCredentials, familyGate)
       if (!push.pushed) {
         return null
       }
@@ -291,34 +314,10 @@ export class ZcodeTextTasks {
   /** The asks a booting backend sends before it can answer a prompt. */
   private answerAsk(
     connection: ZcodeAppServerConnection,
-    request: { method: string; id: number | string },
-    chatCredentials: ZcodeChatCredentials | null
+    request: { method: string; id: number | string; params?: unknown },
+    chatCredentials: ZcodeChatCredentials | null,
+    familyAnswers?: ZcodeFamilyAskAnswers
   ): void {
-    if (request.method === 'session/requestRuntimePreferences') {
-      connection.respond(request.id, {
-        nativeSearchEnhancementsEnabled: false,
-        memoryEnabled: false,
-        askUserQuestionAutoResolutionEnabled: false
-      })
-      return
-    }
-    if (request.method === 'interaction/requestProviderRuntimeHeaders') {
-      const credentials = chatCredentials
-      if (credentials) {
-        connection.respond(request.id, {
-          headersApplied: true,
-          requestAuth: { apiKey: credentials.apiKey }
-        })
-      } else {
-        connection.respondWithError(request.id, -32000, 'no coding plan key is available to Orca')
-      }
-      return
-    }
-    if (request.method === 'interaction/requestOfficialMcpAuthHeaders') {
-      // A coded result, never an error envelope — an error stalls materialization.
-      connection.respond(request.id, { ok: false, reason: 'official_auth_unavailable' })
-      return
-    }
-    connection.respondWithError(request.id, -32601, `Orca does not answer ${request.method}`)
+    answerZcodeBootAsk(connection, request, chatCredentials, familyAnswers)
   }
 }

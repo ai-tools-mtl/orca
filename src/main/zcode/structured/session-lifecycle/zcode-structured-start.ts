@@ -18,10 +18,20 @@ import {
 } from '../../../native-chat/agent-session-wire/startup/structured-agent-session-start-failure'
 import { ZcodeAppServerRequestError } from '../../app-server/zcode-app-server-errors'
 import {
+  filterZcodeEntitledRules,
   pushZcodeAccountConfig,
+  readZcodeBuiltinAccountRules,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import { resolveZcodeProviderCredentials } from '../credentials/zcode-family-credentials'
+import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
+import type { ZcodeProviderCredential } from '../credentials/zcode-family-credentials'
+import type { ZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import { ZcodeStructuredSession } from './zcode-structured-session'
+import {
+  awaitStorageReady,
+  STORAGE_READY_ATTEMPT_TIMEOUT_MS
+} from './zcode-structured-storage-ready'
 import { bindZcodeLaunchModel } from '../launch/zcode-structured-launch-resolution'
 import { readZcodeCrashRestartCoordinator } from './zcode-crash-restart'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
@@ -34,10 +44,6 @@ import type {
 // Start one zcode app-server child per acquisition, routed to its session from spawn time. The
 // account push decides the chat's model inventory; a CLI that refuses it (standalone-account
 // runtimes) starts anyway — bundle-first launches already prefer the runtime that accepts it.
-
-const STORAGE_READY_TIMEOUT_MS = 15_000
-const STORAGE_READY_ATTEMPT_TIMEOUT_MS = 2_000
-const STORAGE_READY_RETRY_INTERVAL_MS = 1_000
 
 export type ZcodeStartedChild = {
   session: ZcodeStructuredSession
@@ -70,23 +76,37 @@ export async function startZcodeStructuredSession(input: {
   // where the credential outcome and the launch are both in hand — before the child spawns, so
   // the session opens bound. Launch-time only; the stored selection is never rewritten.
   const launch = bindZcodeLaunchModel(input.launch, chatCredentials?.providerId ?? null)
+  // The Desktop-login gate (familysel port) read once per start: its entitled rules join the
+  // connected plan in the account push and scope the per-family runtime-header answers. The
+  // builtin table rides the same launch the child will boot from, so one read serves both.
+  const familyGate = await resolveZcodeDesktopFamilyGate()
+  const table = readZcodeBuiltinTable(launch.providerEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
+  const entitledRules = filterZcodeEntitledRules(
+    table ? readZcodeBuiltinAccountRules(table) : [],
+    familyGate,
+    chatCredentials?.providerId ?? null
+  )
+  const providerCredentials = await resolveZcodeProviderCredentials({
+    credentials: chatCredentials,
+    rules: entitledRules
+  })
+  const entitledProviderIds = entitledRules.map((rule) => rule.providerId)
   const logger = deps.logger ?? createStructuredAgentSessionLogger()
   const sink = events ? providerTimelineSink(events) : null
   if (!sink) {
     throw new AgentSessionPreSpawnError(new Error('zcode chats need a journal sink'))
   }
-  const child = await spawnWiredChild(input, logger, launch, chatOutcome).catch(
-    async (error: unknown) => {
-      // A spawn that never produced a child still owns the mount-at-launch it resolved.
-      await launch.release?.().catch(() => undefined)
-      throw error
-    }
-  )
+  const child = await spawnWiredChild(input, logger, launch, chatOutcome, {
+    familyGate,
+    providerCredentials,
+    entitledProviderIds
+  }).catch(async (error: unknown) => {
+    // A spawn that never produced a child still owns the mount-at-launch it resolved.
+    await launch.release?.().catch(() => undefined)
+    throw error
+  })
   // Whether this runtime accepts the host's account push decides its model inventory, so probe
   // it here while the start can still switch to the desktop runtime.
-  const table = readZcodeBuiltinTable(
-    child.launch.providerEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
-  )
   // The child already exists before readiness settles: cancellation or a readiness failure
   // must close it here, while this function is still its only owner.
   const probe = await awaitStorageReady(
@@ -97,6 +117,7 @@ export async function startZcodeStructuredSession(input: {
         child.connection,
         table,
         chatCredentials,
+        familyGate,
         STORAGE_READY_ATTEMPT_TIMEOUT_MS
       ),
     acquire.signal
@@ -153,7 +174,12 @@ async function spawnWiredChild(
   },
   logger: StructuredAgentSessionLogger,
   launch: ZcodeStructuredLaunch,
-  chatOutcome: ZcodeChatCredentialOutcome
+  chatOutcome: ZcodeChatCredentialOutcome,
+  familyWiring: {
+    familyGate: ZcodeDesktopFamilyGate | null
+    providerCredentials: readonly ZcodeProviderCredential[]
+    entitledProviderIds: readonly string[]
+  }
 ): Promise<WiredChild> {
   const { acquire, deps, events } = input
   const identity = providerSpawnedProcessIdentity(
@@ -264,6 +290,9 @@ async function spawnWiredChild(
       onEvent: (event) => deps.onEvent?.(event),
       resumeSessionId: launch.resumeSessionId,
       credentials: chatOutcome.credentials,
+      familyGate: familyWiring.familyGate,
+      providerCredentials: familyWiring.providerCredentials,
+      entitledProviderIds: familyWiring.entitledProviderIds,
       exchangeRefusal: chatOutcome.exchangeRefusal,
       forceClose: input.forceClose,
       onSettled: input.onSettled,
@@ -300,61 +329,4 @@ export const zcodeStartAnswer: AgentSessionStartAnswer = (cause) =>
  */
 export function zcodeStartFailure(error: unknown, exited = false): AgentSessionStartFailure {
   return agentSessionStartFailure(error, zcodeStartAnswer, exited)
-}
-
-type ZcodeAccountPushProbe = Awaited<ReturnType<typeof pushZcodeAccountConfig>>
-
-/**
- * The backend accepts nothing until its storage boots and announces readiness no other way than
- * accepting a request, so the boot is raced instead of parked: the account push (its acceptance
- * is the proof; a standalone-account refusal is final) and the runtime's first server→client ask
- * both end the wait inside the budget a blind sleep used to burn.
- */
-async function awaitStorageReady(
-  connection: ZcodeAppServerConnection,
-  whenServerAsks: Promise<void>,
-  push: () => Promise<ZcodeAccountPushProbe>,
-  signal: AbortSignal | undefined
-): Promise<ZcodeAccountPushProbe> {
-  const deadline = Date.now() + STORAGE_READY_TIMEOUT_MS
-  const noProbe: ZcodeAccountPushProbe = {
-    pushed: false,
-    refusedStandaloneAccount: false,
-    refusedUnsupported: false,
-    declaredModels: []
-  }
-  for (;;) {
-    signal?.throwIfAborted()
-    if (connection.closed) {
-      return noProbe
-    }
-    const startedAt = Date.now()
-    const outcome = await Promise.race([
-      push().then((probe) => ({ kind: 'push' as const, probe })),
-      whenServerAsks.then(() => ({ kind: 'asked' }) as const)
-    ])
-    if (outcome.kind === 'asked') {
-      // The runtime takes requests now; one final push settles the account verdict.
-      return await push()
-    }
-    if (outcome.probe.pushed || outcome.probe.refusedStandaloneAccount) {
-      return outcome.probe
-    }
-    if (Date.now() >= deadline) {
-      return outcome.probe
-    }
-    await delay(Math.max(0, startedAt + STORAGE_READY_RETRY_INTERVAL_MS - Date.now()), signal)
-  }
-}
-
-function delay(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise((resolveDelay) => {
-    const timer = setTimeout(done, ms)
-    function done(): void {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', done)
-      resolveDelay()
-    }
-    signal?.addEventListener('abort', done, { once: true })
-  })
 }

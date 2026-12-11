@@ -8,9 +8,17 @@ import type {
   ZcodeAppServerServerRequest
 } from '../../app-server/zcode-app-server-connection-types'
 import {
+  filterZcodeEntitledRules,
   pushZcodeAccountConfig,
+  readZcodeBuiltinAccountRules,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import {
+  resolveZcodeProviderCredentials,
+  type ZcodeFamilyAskAnswers
+} from '../credentials/zcode-family-credentials'
+import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
+import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { StructuredAgentCommandSettings } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
 import { zcodeHeadlessLaunch } from '../launch/zcode-headless-launch'
@@ -77,13 +85,26 @@ async function withZcodeHeadlessConnection<T>(
     await launch.release?.().catch(() => undefined)
     throw error
   })
-  answer = (ask) => answerHeadlessAsk(connection, ask, input.credentials)
+  const familyGate = await resolveZcodeDesktopFamilyGate()
+  const copyTable = readZcodeBuiltinTable(launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
+  const entitledRules = filterZcodeEntitledRules(
+    copyTable ? readZcodeBuiltinAccountRules(copyTable) : [],
+    familyGate,
+    input.credentials?.providerId ?? null
+  )
+  const familyAnswers = {
+    providerCredentials: await resolveZcodeProviderCredentials({
+      credentials: input.credentials,
+      rules: entitledRules
+    }),
+    entitledProviderIds: entitledRules.map((rule) => rule.providerId)
+  }
+  answer = (ask) => answerHeadlessAsk(connection, ask, input.credentials, familyAnswers)
   for (const ask of earlyAsks.splice(0)) {
     answer(ask)
   }
   try {
-    const table = readZcodeBuiltinTable(launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
-    await pushZcodeAccountConfig(connection, table, input.credentials)
+    await pushZcodeAccountConfig(connection, copyTable, input.credentials, familyGate)
     const resumed = await connection.request(
       'session/resume',
       { sessionId: input.providerSessionId },
@@ -111,34 +132,11 @@ async function withZcodeHeadlessConnection<T>(
 /** Exported for the settlement contract drive (plan 04-06); the spawn path is the only runtime caller. */
 export function answerHeadlessAsk(
   connection: ZcodeAppServerConnection,
-  ask: { method: string; id: number | string },
-  credentials: ZcodeChatCredentials | null
+  ask: { method: string; id: number | string; params?: unknown },
+  credentials: ZcodeChatCredentials | null,
+  familyAnswers?: ZcodeFamilyAskAnswers
 ): void {
-  if (ask.method === 'session/requestRuntimePreferences') {
-    connection.respond(ask.id, {
-      nativeSearchEnhancementsEnabled: false,
-      memoryEnabled: false,
-      askUserQuestionAutoResolutionEnabled: false
-    })
-    return
-  }
-  if (ask.method === 'interaction/requestProviderRuntimeHeaders') {
-    if (credentials) {
-      connection.respond(ask.id, {
-        headersApplied: true,
-        requestAuth: { apiKey: credentials.apiKey }
-      })
-    } else {
-      connection.respondWithError(ask.id, -32000, 'no coding plan key is available to Orca')
-    }
-    return
-  }
-  if (ask.method === 'interaction/requestOfficialMcpAuthHeaders') {
-    // A coded result, never an error envelope — an error stalls materialization.
-    connection.respond(ask.id, { ok: false, reason: 'official_auth_unavailable' })
-    return
-  }
-  connection.respondWithError(ask.id, -32601, `Orca does not answer ${ask.method}`)
+  answerZcodeBootAsk(connection, ask, credentials, familyAnswers)
 }
 
 /** The session's full message list, oldest first, read a page at a time. */
