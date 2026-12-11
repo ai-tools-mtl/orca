@@ -1,8 +1,12 @@
 /** The Desktop-login recognition plus the Phase 7 token accessor: the decrypted login token
  *  behind the setting.json family gate — presence for recognition, the value for the exchange. */
+import { stat } from 'node:fs/promises'
 import { z } from 'zod'
 import type { ZcodePlanSite } from '../../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
-import { readNodeFileSyncWithinLimit } from '../../../shared/file-content/node-bounded-file-reader'
+import {
+  readNodeFileWithinLimit,
+  readNodeFileSyncWithinLimit
+} from '../../../shared/file-content/node-bounded-file-reader'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import {
   localZcodeDesktopHost,
@@ -35,6 +39,8 @@ const settingSchema = lazyZodSchema(() =>
     modelProviderFamilyModes: z.record(z.string(), z.string()).optional()
   })
 )
+
+const credentialNamesSchema = lazyZodSchema(() => z.record(z.string(), z.unknown()))
 
 export type ZcodeDesktopLoginReason =
   | 'setting-missing'
@@ -189,4 +195,100 @@ export async function resolveZcodeDesktopLoginToken(input: {
   return chain.status === 'entitled'
     ? { status: 'entitled', site: chain.site, token: chain.token }
     : { status: 'not-entitled', reason: chain.reason }
+}
+
+/** The per-family entitlement facts one rule gate decides on (familysel.go's gate inputs,
+ *  read once for every builtin-table rule instead of once per family): the selected connection
+ *  kind per family, the per-family mode (the apiKey veto), and the families whose oauth login
+ *  entry exists. Presence shapes only — no selection or token value ever rides it. */
+export type ZcodeDesktopFamilyGate = {
+  kindByFamily: Readonly<Record<string, string>>
+  modesByFamily: Readonly<Record<string, string>>
+  tokenFamilies: readonly string[]
+}
+
+let gateCache: { key: string; gate: Promise<ZcodeDesktopFamilyGate | null> } | null = null
+
+/**
+ * Read the Desktop-login gate state once: setting.json's family selections and modes plus the
+ * credential store's oauth entry families. Null answers every degradation arm — an unreadable
+ * setting or store simply entitles no rule. Memoized by stat key, the builtin table's pattern,
+ * so the per-session resolves between desktop writes share one read.
+ */
+export async function resolveZcodeDesktopFamilyGate(input?: {
+  host?: ZcodeDesktopHost
+}): Promise<ZcodeDesktopFamilyGate | null> {
+  const host = input?.host ?? localZcodeDesktopHost()
+  const settingPath = zcodeDesktopSettingPath(host)
+  const credentialsPath = zcodeDesktopCredentialsPath(host)
+  let key: string
+  try {
+    key = await gateStatKey(settingPath, credentialsPath)
+  } catch {
+    // A missing setting.json or store is a fresh machine — simply not logged in.
+    return null
+  }
+  if (gateCache?.key !== key) {
+    gateCache = { key, gate: readZcodeDesktopFamilyGate(host) }
+  }
+  return gateCache.gate
+}
+
+async function gateStatKey(settingPath: string, credentialsPath: string): Promise<string> {
+  const [setting, credentials] = await Promise.all([stat(settingPath), stat(credentialsPath)])
+  return [setting, credentials]
+    .map(({ ino, size, mtimeMs }) => `${ino}:${size}:${mtimeMs}`)
+    .join('\u0000')
+}
+
+async function readZcodeDesktopFamilyGate(
+  host: ZcodeDesktopHost
+): Promise<ZcodeDesktopFamilyGate | null> {
+  const credentialsPath = zcodeDesktopCredentialsPath(host)
+  let rawSetting: string
+  let storeNames: string[]
+  try {
+    rawSetting = (
+      await readNodeFileWithinLimit(zcodeDesktopSettingPath(host), MAX_SETTING_FILE_BYTES, {
+        regularFileOnly: true
+      })
+    ).buffer.toString('utf8')
+    // Token presence reads the store's entry NAMES only — the envelope keeps names in the clear,
+    // so the gate never decrypts credential material (familysel.go checks presence, not values).
+    storeNames = Object.keys(
+      credentialNamesSchema.parse(
+        JSON.parse(
+          (
+            await readNodeFileWithinLimit(credentialsPath, MAX_SETTING_FILE_BYTES, {
+              regularFileOnly: true
+            })
+          ).buffer.toString('utf8')
+        )
+      )
+    )
+  } catch {
+    return null
+  }
+  let doc: z.infer<typeof settingSchema>
+  try {
+    doc = settingSchema.parse(JSON.parse(rawSetting))
+  } catch {
+    return null
+  }
+  const tokenFamilies = storeNames.flatMap((entry) => {
+    const match = /^oauth:(.+):access_token$/u.exec(entry)
+    return match ? [match[1]] : []
+  })
+  const kindByFamily: Record<string, string> = {}
+  for (const [family, selection] of Object.entries(doc.providerFamilyConnectionSelections ?? {})) {
+    const kind = selection?.kind
+    if (kind) {
+      kindByFamily[family] = kind
+    }
+  }
+  return {
+    kindByFamily,
+    modesByFamily: doc.modelProviderFamilyModes ?? {},
+    tokenFamilies
+  }
 }

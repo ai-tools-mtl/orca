@@ -22,9 +22,17 @@ import type {
 import { zcodeHeadlessLaunch } from '../launch/zcode-headless-launch'
 import { zcodeDesktopEnvKeys } from '../launch/zcode-structured-launch-resolution'
 import {
+  filterZcodeEntitledRules,
   pushZcodeAccountConfig,
+  readZcodeBuiltinAccountRules,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import {
+  resolveZcodeProviderCredentials,
+  type ZcodeFamilyAskAnswers
+} from '../credentials/zcode-family-credentials'
+import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
+import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
 import {
   readRecord,
@@ -91,6 +99,9 @@ export function createZcodeModelCatalogProbe(
         const earlyAsks: ZcodeAppServerServerRequest[] = []
         let answer: ((request: ZcodeAppServerServerRequest) => void) | null = null
         let declaredModels: readonly { providerId: string; modelId: string }[] = []
+        // Resolved before the first ask replays: the per-family header answers need the entitled
+        // providers' own keys, and the push needs the gate's entitled rules.
+        const familyGate = await resolveZcodeDesktopFamilyGate()
         const connection = await spawnZcodeAppServerConnection(
           {
             command: launch.command,
@@ -111,7 +122,22 @@ export function createZcodeModelCatalogProbe(
         })
         try {
           const chatCredentials = await deps.resolveChatCredentials()
-          answer = (request) => answerProbeAsk(connection, request, chatCredentials)
+          const probeTable = readZcodeBuiltinTable(
+            launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
+          )
+          const entitledRules = filterZcodeEntitledRules(
+            probeTable ? readZcodeBuiltinAccountRules(probeTable) : [],
+            familyGate,
+            chatCredentials?.providerId ?? null
+          )
+          const familyAnswers = {
+            providerCredentials: await resolveZcodeProviderCredentials({
+              credentials: chatCredentials,
+              rules: entitledRules
+            }),
+            entitledProviderIds: entitledRules.map((rule) => rule.providerId)
+          }
+          answer = (request) => answerProbeAsk(connection, request, chatCredentials, familyAnswers)
           for (const request of earlyAsks.splice(0)) {
             answer(request)
           }
@@ -131,13 +157,12 @@ export function createZcodeModelCatalogProbe(
               onReply: () => signal?.throwIfAborted()
             })
             try {
-              const table = readZcodeBuiltinTable(
-                launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
-              )
+              // The memoized table read serves the loop's retries unchanged (one boot table).
               const push = await pushZcodeAccountConfig(
                 connection,
-                table,
+                probeTable,
                 chatCredentials,
+                familyGate,
                 Math.max(1, deadline - Date.now())
               )
               // A refused push leaves only third-party models; advertising account ids the
@@ -148,8 +173,8 @@ export function createZcodeModelCatalogProbe(
                 push.pushed ||
                 push.refusedStandaloneAccount ||
                 push.refusedUnsupported ||
-                table === null ||
-                chatCredentials === null
+                probeTable === null ||
+                (chatCredentials === null && familyGate === null)
               if (!pushSettled) {
                 throw new Error('zcode account push did not land yet')
               }
@@ -247,34 +272,10 @@ export function createZcodeModelCatalogProbe(
 export function answerProbeAsk(
   connection: ZcodeAppServerConnection,
   request: ZcodeAppServerServerRequest,
-  chatCredentials: ZcodeChatCredentials | null
+  chatCredentials: ZcodeChatCredentials | null,
+  familyAnswers?: ZcodeFamilyAskAnswers
 ): void {
-  if (request.method === 'session/requestRuntimePreferences') {
-    connection.respond(request.id, {
-      nativeSearchEnhancementsEnabled: false,
-      memoryEnabled: false,
-      askUserQuestionAutoResolutionEnabled: false
-    })
-    return
-  }
-  if (request.method === 'interaction/requestProviderRuntimeHeaders') {
-    const credentials = chatCredentials
-    if (credentials) {
-      connection.respond(request.id, {
-        headersApplied: true,
-        requestAuth: { apiKey: credentials.apiKey }
-      })
-    } else {
-      connection.respondWithError(request.id, -32000, 'no coding plan key is available to Orca')
-    }
-    return
-  }
-  if (request.method === 'interaction/requestOfficialMcpAuthHeaders') {
-    // A coded result, never an error envelope — an error stalls materialization.
-    connection.respond(request.id, { ok: false, reason: 'official_auth_unavailable' })
-    return
-  }
-  connection.respondWithError(request.id, -32601, `Orca does not answer ${request.method}`)
+  answerZcodeBootAsk(connection, request, chatCredentials, familyAnswers)
 }
 
 function wait(ms: number, signal: AbortSignal | undefined): Promise<void> {

@@ -40,6 +40,8 @@ export function answerZcodeServerRequest(
       params,
       id,
       credentials: deps.credentials,
+      providerCredentials: deps.providerCredentials,
+      entitledProviderIds: deps.entitledProviderIds,
       options,
       lane: session.lane,
       providerSessionId: session.providerSessionId,

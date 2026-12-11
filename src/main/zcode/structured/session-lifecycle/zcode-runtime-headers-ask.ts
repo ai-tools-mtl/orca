@@ -2,6 +2,8 @@ import type { ZcodeAppServerConnection } from '../../app-server/zcode-app-server
 import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
 import { formatZcodeModelOption } from '../launch/zcode-structured-launch-resolution'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import type { ZcodeProviderCredential } from '../credentials/zcode-family-credentials'
+import { pickZcodeRuntimeHeadersApiKey } from '../credentials/zcode-family-credentials'
 import type { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
 import type { ZcodeStructuredOptions } from '../options/zcode-structured-options'
 import { journalZcodeModelSwitchNotice } from './zcode-model-switch-notice'
@@ -20,6 +22,9 @@ export class ZcodeRuntimeHeadersAsks {
     params: unknown
     id: number | string
     credentials: ZcodeChatCredentials | null
+    /** Each entitled account provider's own family key; an entitled ask without one refuses. */
+    providerCredentials?: readonly ZcodeProviderCredential[]
+    entitledProviderIds?: readonly string[]
     options: ZcodeStructuredOptions
     lane: ZcodeStructuredLane | null
     providerSessionId: string | null
@@ -50,10 +55,16 @@ export class ZcodeRuntimeHeadersAsks {
       this.lastTurnModelId = reported
       this.lastNoticeTurnId = askTurnId
     }
-    if (input.credentials) {
+    const apiKey = pickZcodeRuntimeHeadersApiKey({
+      askProviderId: askProvider,
+      credentials: input.credentials,
+      providerCredentials: input.providerCredentials ?? [],
+      entitledProviderIds: input.entitledProviderIds ?? []
+    })
+    if (apiKey) {
       input.connection.respond(input.id, {
         headersApplied: true,
-        requestAuth: { apiKey: input.credentials.apiKey }
+        requestAuth: { apiKey }
       })
     } else {
       input.connection.respondWithError(input.id, -32000, 'no coding plan key is available to Orca')

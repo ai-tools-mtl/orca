@@ -21,6 +21,8 @@ import type {
   ZcodeChatCredentials,
   ZcodeChatExchangeRefusal
 } from '../credentials/zcode-chat-credentials'
+import type { ZcodeProviderCredential } from '../credentials/zcode-family-credentials'
+import type { ZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { ZcodeNamingRuns } from '../naming/zcode-naming-run'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
 import type { ZcodeCrashWindowPolicy } from './zcode-crash-restart'
@@ -88,6 +90,22 @@ export type ZcodePendingPushRefusal = {
   at: number
 }
 
+/** The one user-facing sentence per refusal reason; reason names only, never credential material. */
+export function pushRefusalSentence(reason: ZcodePendingPushRefusal['reason']): string {
+  switch (reason) {
+    case 'standalone-account':
+      return 'The plan models could not be attached: the ZCode runtime manages its own account.'
+    case 'push-unsupported':
+      return 'The plan models could not be attached: this ZCode runtime has no account-push method.'
+    case 'push-failed':
+      return 'The plan models could not be attached: the account push failed transiently.'
+    case 'exchange-key-missing':
+      return 'The plan models could not be attached: the ZCode Desktop login found no zcode-api-key on the account — create the key once in the z.ai console; the stored plan key path is unchanged.'
+    case 'exchange-failed':
+      return 'The plan models could not be attached: the ZCode Desktop login key exchange did not succeed this time; the stored plan key path applies.'
+  }
+}
+
 export type ZcodeStructuredSessionDeps = {
   acquire: StructuredAgentSessionAcquireInput
   generation: string
@@ -100,6 +118,15 @@ export type ZcodeStructuredSessionDeps = {
   resumeSessionId: string | null
   /** Orca's plan credentials for the account push and runtime-header asks, read at start. */
   credentials: ZcodeChatCredentials | null
+  /** The Desktop-login gate facts this start resolved; the account push declares their rules
+   *  beside the connected plan. Null entitles no extra rule. */
+  familyGate?: ZcodeDesktopFamilyGate | null
+  /** The per-provider keys runtime-header asks are answered with (each entitled provider's own
+   *  family credential); an entitled provider absent here refuses its ask. */
+  providerCredentials?: readonly ZcodeProviderCredential[]
+  /** The account provider ids this session's push entitles; their asks never fall back to
+   *  another family's key. */
+  entitledProviderIds?: readonly string[]
   /** The Desktop-login exchange's coded refusal when this start's resolve failed there; the
    *  open captures it once credentials are null and its one say-so row publishes through the
    *  armed sieve. Reason names only — never credential material. */

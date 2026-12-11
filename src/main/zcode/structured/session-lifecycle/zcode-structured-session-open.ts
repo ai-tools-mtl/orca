@@ -13,6 +13,7 @@ import { createStructuredAgentSessionLogger } from '../../../native-chat/agent-s
 import { writeZcodeInstructions } from '../launch/zcode-structured-instructions'
 import { zcodeReadOnlyToolAllowlist } from '../prompts/zcode-structured-read-only'
 import type { ZcodeStructuredSession } from './zcode-structured-session'
+import { pushRefusalSentence } from './zcode-structured-session-state'
 
 // The open handshake: push the account snapshot, create or resume the provider session,
 // subscribe to its event stream, then apply the launch's model choice to a new session.
@@ -51,7 +52,8 @@ export async function openZcodeSession(
     const firstPush = await pushZcodeAccountConfig(
       session.connection,
       table,
-      session.deps.credentials
+      session.deps.credentials,
+      session.deps.familyGate ?? null
     )
     session.accountPushed = firstPush.pushed
     // A refused push's declared ids are not selectable on this runtime; only a landed push menus them.
@@ -177,8 +179,8 @@ export async function openZcodeSession(
   adoptSnapshot(session, subscription?.snapshot)
   // Queued frames land before any live event can arrive during the model-write await.
   session.drainEarly()
-  // Desktop-login route: no account push runs — arm the table mirror so the picker keeps the
-  // plan's catalog once the runtime names its current model.
+  // The refused/no-op push's fallback (a standalone runtime owns its account): arm the table
+  // mirror so the picker keeps the runtime's own plan catalog once it names a current model.
   session.options.armBuiltinPlanMirror(table, session.deps.credentials !== null)
   // The person's saved model applies to new and resumed sessions alike: zcode's resumed
   // conversations keep their history but re-open on the backend's own last-used model.
@@ -322,27 +324,4 @@ function readRecord(value: unknown): Record<string, unknown> | null {
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-/** The one user-facing sentence per refusal reason; reason names only, never credential material. */
-function pushRefusalSentence(
-  reason:
-    | 'standalone-account'
-    | 'push-unsupported'
-    | 'push-failed'
-    | 'exchange-key-missing'
-    | 'exchange-failed'
-): string {
-  switch (reason) {
-    case 'standalone-account':
-      return 'The plan models could not be attached: the ZCode runtime manages its own account.'
-    case 'push-unsupported':
-      return 'The plan models could not be attached: this ZCode runtime has no account-push method.'
-    case 'push-failed':
-      return 'The plan models could not be attached: the account push failed transiently.'
-    case 'exchange-key-missing':
-      return 'The plan models could not be attached: the ZCode Desktop login found no zcode-api-key on the account — create the key once in the z.ai console; the stored plan key path is unchanged.'
-    case 'exchange-failed':
-      return 'The plan models could not be attached: the ZCode Desktop login key exchange did not succeed this time; the stored plan key path applies.'
-  }
 }
