@@ -167,17 +167,23 @@ export function filterZcodeEntitledRules(
   gate: ZcodeDesktopFamilyGate | null,
   connectedProviderId: string | null
 ): readonly ZcodeBuiltinAccountRule[] {
+  // Only a plan-typed (account) credential binds the connected plan; a plain zai-api key never
+  // synthesizes or entitles an account rule.
+  const connectedAccountProviderId =
+    connectedProviderId !== null && connectedProviderId.startsWith('account:')
+      ? connectedProviderId
+      : null
   const entitled = rules.filter(
-    (rule) => rule.providerId === connectedProviderId || zcodeDesktopGatePasses(rule, gate)
+    (rule) => rule.providerId === connectedAccountProviderId || zcodeDesktopGatePasses(rule, gate)
   )
   if (
-    connectedProviderId !== null &&
-    !entitled.some((rule) => rule.providerId === connectedProviderId)
+    connectedAccountProviderId !== null &&
+    !entitled.some((rule) => rule.providerId === connectedAccountProviderId)
   ) {
     // The connected plan's rule is missing from this table: entitle it bare, exactly as the
     // single-provider push did (access only, no builtinModelIds).
     entitled.push({
-      providerId: connectedProviderId,
+      providerId: connectedAccountProviderId,
       family: '',
       mode: '',
       accessType: 'zhipu-account',

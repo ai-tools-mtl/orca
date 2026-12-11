@@ -113,6 +113,17 @@ describe('pickZcodeRuntimeHeadersApiKey', () => {
     ).toBe('zai-key')
   })
 
+  it('never lets a plain zai-api stored key satisfy an account rule', async () => {
+    const plain: ZcodeChatCredentials = {
+      site: 'zai',
+      apiKey: 'stored-zai-api-key',
+      providerId: 'zai-api'
+    }
+    await expect(
+      resolveZcodeProviderCredentials({ credentials: plain, rules: [ZAI_RULE], host })
+    ).resolves.toEqual([])
+  })
+
   it('refuses an entitled provider whose family has no key instead of leaking another family key', () => {
     expect(
       pickZcodeRuntimeHeadersApiKey({

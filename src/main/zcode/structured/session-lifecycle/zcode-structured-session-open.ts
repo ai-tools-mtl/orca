@@ -201,9 +201,10 @@ export async function openZcodeSession(
   adoptSnapshot(session, subscription?.snapshot)
   // Queued frames land before any live event can arrive during the model-write await.
   session.drainEarly()
-  // The refused/no-op push's fallback (a standalone runtime owns its account): arm the table
+  // The refused/no-op/omitted push's fallback (the runtime owns its account): arm the table
   // mirror so the picker keeps the runtime's own plan catalog once it names a current model.
-  session.options.armBuiltinPlanMirror(table, session.deps.credentials !== null)
+  // A landed push already declared the plan rows — a stored plain key does not count as one.
+  session.options.armBuiltinPlanMirror(table, session.accountPushed)
   // The person's saved model applies to new and resumed sessions alike: zcode's resumed
   // conversations keep their history but re-open on the backend's own last-used model.
   if (session.deps.launch.model) {

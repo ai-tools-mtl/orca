@@ -21,9 +21,10 @@ export type ZcodeFamilyAskAnswers = {
 }
 
 /**
- * The keys the entitled rules' providers can be answered with: the connected plan's session key
- * for its family, the v2 store's provisioned key for every other family. Providers with no
- * servable key are omitted — their asks refuse.
+ * The keys the entitled rules' providers can be answered with: a plan-typed credential serves
+ * exactly its own account provider (a plain zai-api stored key never satisfies an account rule),
+ * and the v2 store's provisioned key serves every other family. Providers with no servable key
+ * are omitted — their asks refuse.
  */
 export async function resolveZcodeProviderCredentials(input: {
   credentials: ZcodeChatCredentials | null
@@ -34,7 +35,7 @@ export async function resolveZcodeProviderCredentials(input: {
   const host = input.host ?? localZcodeCredentialHost()
   const rows = await Promise.all(
     input.rules.map(async (rule) => {
-      if (input.credentials && rule.family === input.credentials.site) {
+      if (input.credentials && rule.providerId === input.credentials.providerId) {
         return { providerId: rule.providerId, apiKey: input.credentials.apiKey }
       }
       const v2Key = rule.fromTable ? await readZcodeV2ProviderApiKey(rule.providerId, host) : null

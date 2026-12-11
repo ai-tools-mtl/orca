@@ -23,7 +23,9 @@ turns with its own ZCode sign-in and Orca serves no chat credential. A plan key 
 status-bar usage meters stays exactly that — a usage key; it is not served as the chat's signing
 credential. (This matters because a valid z.ai API key can query usage yet cannot sign
 coding-plan requests — serving it answered turns with "[1113] insufficient balance or no
-resource package".) Without a recognized Desktop login, the stored key serves the chat as before.
+resource package".) A stored key is a plain `zai-api` credential: it may serve plain zai-api
+models, but it never signs coding-plan requests — the plan needs the runtime's own Desktop login,
+the ZCode v2 credential or the exchange token. No legacy plan typing of the stored key is kept.
 
 ## How to enable it
 
