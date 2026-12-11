@@ -118,6 +118,9 @@ export async function confirmIdleStructuredAgentSessionOption(
               error
             })
           }
+          // A refused or timed-out write never clears itself by retrying; returning lets the
+          // finally's in-lane finish release the options reservation for later picks and reads.
+          return
         }
       }
     } catch (error) {
