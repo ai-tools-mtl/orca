@@ -3,7 +3,11 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import type { ZcodeAppServerConnection } from '../../app-server/zcode-app-server-connection-types'
 import { ZcodeAppServerUnsupportedError } from '../../app-server/zcode-app-server-errors'
-import { zcodePlanProviderId, type ZcodeChatCredentials } from './zcode-chat-credentials'
+import {
+  zcodeAccountProviderOfPlain,
+  zcodePlanProviderId,
+  type ZcodeChatCredentials
+} from './zcode-chat-credentials'
 import type { ZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 
 // Headless app-servers build their provider registry from the bundled builtin table, the personal
@@ -134,6 +138,22 @@ export function zcodeBuiltinModelIds(found: ReadTable, providerId: string): read
   return readZcodeBuiltinAccountRules(found)
     .filter((rule) => rule.providerId === providerId)
     .flatMap((rule) => rule.modelIds)
+}
+
+/** The account spelling of a plain selection's plan catalog: the builtin table's model ids for
+ *  the account provider the plain id binds through (the reference front.go binding). Empty for
+ *  an id with no recorded pair — the picker then keeps its plain rows only. */
+export function zcodeMirroredPlanModels(
+  found: ReadTable,
+  plainProviderId: string | null
+): readonly { providerId: string; modelId: string }[] {
+  const accountProviderId = plainProviderId ? zcodeAccountProviderOfPlain(plainProviderId) : null
+  return accountProviderId === null
+    ? []
+    : zcodeBuiltinModelIds(found, accountProviderId).map((modelId) => ({
+        providerId: accountProviderId,
+        modelId
+      }))
 }
 
 /**
