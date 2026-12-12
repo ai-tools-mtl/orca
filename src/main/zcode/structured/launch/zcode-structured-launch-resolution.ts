@@ -15,6 +15,7 @@ import { linkedSkillsSection } from '../../../native-chat/native-chat-skill-root
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import { zcodeBotMcpServers } from '../../../bots/bot-tools-zcode'
 import { zcodeStructuredLaunchArgs } from './zcode-structured-launch-args'
+import { zcodeDesktopEnvKeys } from './zcode-child-environment'
 import {
   readBundledZcodeAppVersion,
   zcodeBundledLaunch,
@@ -24,6 +25,7 @@ import type {
   ZcodeLaunchModel,
   ZcodeStructuredLaunch
 } from '../session-lifecycle/zcode-structured-session-state'
+import { ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID } from '../credentials/zcode-chat-credentials'
 
 export const ZCODE_APP_SERVER_ARGS = ['app-server', '--stdio'] as const
 
@@ -56,35 +58,61 @@ export function formatZcodeModelOption(model: { providerId: string; modelId: str
 }
 
 /**
- * ZCode desktop's own runtime env (ZCODE_SESSION_ID, ZCODE_BASE_URL, …) leaks into every process
- * it hosts. A chat backend that inherits them boots as a managed desktop surface — its
- * session/create schema differs and the push is refused — so a headless chat strips them all,
- * keeping only user-set overrides and the provider tables the launch adds itself.
+ * The zai-api → account binding (row 42, PLAN-06; the reference front.go:1401-1404 semantics,
+ * ported): while plan credentials are in use, a saved selection whose provider is the
+ * credentials' family's plain-provider shape (`zai-api`) binds as the account provider, with
+ * the saved model id and effort untouched. Exact-string family match (A-R8-3): a
+ * bigmodel-plan credential never captures a zai-api selection. The saved parse's contract
+ * stands (A-R8-2) — a selection the parser rejected never reaches this function, and an
+ * account-provider selection is not the plain shape, so both pass through unchanged. Pure:
+ * a launch-time binding computed from the stored value and the resolved credentials — the
+ * stored selection is never rewritten.
+ *
+ * THE TEXT-TASK MIRROR, RECORDED AS A CONTRACT (the reference's texttask/auth.go:53-59
+ * semantics, recorded where the binding lives): the text-task arm runs the runtime's own
+ * default selection and carries no explicit-model parameter, so there is nothing to bind
+ * today; an explicit-model text-task path, if one ever exists, resolves through this same
+ * pure function.
  */
-/**
- * The ZCODE_* variables a desktop parent may legitimately hand down (its own home and the
- * credential seal); every other ZCODE_* key is stripped from the child environment.
- */
-export const ZCODE_INHERITED_ENV_KEEP = new Set(['ZCODE_HOME', 'ZCODE_CREDENTIAL_SECRET'])
-
-/**
- * The inherited desktop runtime keys a zcode child must not see. The managed spawn merges the
- * process environment beneath `launch.env` and applies `envToDelete` after that merge, so the
- * scan must cover the same base the spawn merges (process env included — an agent-resolved
- * environment may have dropped keys the child would still inherit) and keys the launch itself
- * sets must stay off this list.
- */
-export function zcodeDesktopEnvKeys(
-  environment: NodeJS.ProcessEnv,
-  launchEnv?: Readonly<Record<string, string>>
-): string[] {
-  return Object.keys({ ...process.env, ...environment }).filter(
-    (key) =>
-      key.startsWith('ZCODE_') &&
-      !ZCODE_INHERITED_ENV_KEEP.has(key) &&
-      (launchEnv === undefined || launchEnv[key] === undefined)
-  )
+export function bindZcodeSavedModelToAccountProvider(
+  saved: ZcodeLaunchModel,
+  accountProviderId: string | null
+): ZcodeLaunchModel {
+  if (accountProviderId === null) {
+    return saved
+  }
+  const plainProviderId = ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID[accountProviderId]
+  if (plainProviderId === undefined || saved.providerId !== plainProviderId) {
+    return saved
+  }
+  return {
+    providerId: accountProviderId,
+    modelId: saved.modelId,
+    ...(saved.reasoningLevel ? { reasoningLevel: saved.reasoningLevel } : {})
+  }
 }
+
+/** The launch's model field resolved through the account binding (row 42) — launch-time only. */
+export function bindZcodeLaunchModel(
+  launch: ZcodeStructuredLaunch,
+  accountProviderId: string | null
+): ZcodeStructuredLaunch {
+  return launch.model && accountProviderId
+    ? { ...launch, model: bindZcodeSavedModelToAccountProvider(launch.model, accountProviderId) }
+    : launch
+}
+
+// The inherited-delete list and the keep set live in the closed child-environment allowlist
+// module (D-15): the four headless consumers keep their call shapes through this re-export.
+export {
+  ZCODE_CHILD_LAUNCH_PROVIDED_ENV_KEYS,
+  ZCODE_CHILD_PROXY_ENV_KEYS,
+  zcodeChildAllowlistedEnv,
+  zcodeChildEnvKeepSet,
+  zcodeChildPlatformEnvKeys,
+  zcodeConfiguredProxyEnvNames,
+  zcodeDesktopEnvKeys
+} from './zcode-child-environment'
 
 /** Derive resume identity from the durable record; zcode pins its own account home. */
 export function zcodeStructuredLaunchPart(
@@ -142,8 +170,11 @@ export function zcodeStructuredLaunchPart(
     )
     const tools = await basis.toolServers()
     const model = parseZcodeModelOption(record.options?.model ?? '')
-    const desktopEnvKeys = zcodeDesktopEnvKeys(environment, providerEnv)
-    const env = { ...environment }
+    // The session tools' additions (relay token, loopback NO_PROXY) are launch-provided: the
+    // inherited-delete list is computed over the final launch env so their names stay off it.
+    const finalEnv = withSessionMcpToolsEnv({ ...environment }, tools)
+    const desktopEnvKeys = zcodeDesktopEnvKeys(environment, { ...providerEnv, ...finalEnv })
+    const env = { ...finalEnv }
     for (const key of desktopEnvKeys) {
       delete env[key]
     }
@@ -176,12 +207,14 @@ export function zcodeStructuredLaunchPart(
         ...(head && pendingAgentSessionRewindFork(record.rewind, head.handle.nativeId)
           ? { forkedFromKey: agentSessionProviderHandleKey(head.handle) }
           : {}),
+        // A packed-AppImage mount-at-launch releases with the child (the teardown's finally).
+        ...(bundled?.release ? { release: bundled.release } : {}),
         providerEnv,
         instructions,
         mcpServers: zcodeBotMcpServers(tools),
         readOnly: basis.readOnly
       },
-      env: withSessionMcpToolsEnv(env, tools),
+      env,
       // Clear the enclosing desktop's runtime env plus inherited scratch paths.
       inheritedEnvToDelete: [
         ...desktopEnvKeys,

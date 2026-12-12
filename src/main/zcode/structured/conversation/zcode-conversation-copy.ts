@@ -8,9 +8,17 @@ import type {
   ZcodeAppServerServerRequest
 } from '../../app-server/zcode-app-server-connection-types'
 import {
+  filterZcodeEntitledRules,
   pushZcodeAccountConfig,
+  readZcodeBuiltinAccountRules,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import {
+  resolveZcodeProviderCredentials,
+  type ZcodeFamilyAskAnswers
+} from '../credentials/zcode-family-credentials'
+import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
+import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { StructuredAgentCommandSettings } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
 import { zcodeHeadlessLaunch } from '../launch/zcode-headless-launch'
@@ -39,18 +47,22 @@ type HeadlessRun = {
   request: <T>(method: string, params: Record<string, unknown>) => Promise<T>
 }
 
-/**
- * Boot a disposable backend, answer its asks, push the account snapshot, and resume the source
- * session in-process — persisted sessions fork only after this runtime has loaded them.
- */
-async function withZcodeHeadlessConnection<T>(input: {
+/** The launch envelope every headless copy path passes unchanged. */
+type ZcodeHeadlessCopyLaunch = {
   environment: NodeJS.ProcessEnv
   commandSettings?: StructuredAgentCommandSettings
   credentials: ZcodeChatCredentials | null
   providerSessionId: string
   signal?: AbortSignal
-  run: (headless: HeadlessRun) => Promise<T>
-}): Promise<T> {
+}
+
+/**
+ * Boot a disposable backend, answer its asks, push the account snapshot, and resume the source
+ * session in-process — persisted sessions fork only after this runtime has loaded them.
+ */
+async function withZcodeHeadlessConnection<T>(
+  input: ZcodeHeadlessCopyLaunch & { run: (headless: HeadlessRun) => Promise<T> }
+): Promise<T> {
   const launch = await zcodeHeadlessLaunch(input.environment, {
     commandSettings: input.commandSettings
   })
@@ -68,14 +80,32 @@ async function withZcodeHeadlessConnection<T>(input: {
       envToDelete: zcodeDesktopEnvKeys(input.environment, launch.env)
     },
     { onServerRequest: (ask) => (answer ? answer(ask) : earlyAsks.push(ask)) }
+  ).catch(async (error: unknown) => {
+    // A spawn that never produced a child still owns the mount-at-launch it resolved.
+    await launch.release?.().catch(() => undefined)
+    throw error
+  })
+  const familyGate = await resolveZcodeDesktopFamilyGate()
+  const copyTable = readZcodeBuiltinTable(launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
+  const entitledRules = filterZcodeEntitledRules(
+    copyTable ? readZcodeBuiltinAccountRules(copyTable) : [],
+    familyGate,
+    input.credentials?.providerId ?? null
   )
-  answer = (ask) => answerHeadlessAsk(connection, ask, input.credentials)
+  const familyAnswers = {
+    providerCredentials: await resolveZcodeProviderCredentials({
+      credentials: input.credentials,
+      rules: entitledRules
+    }),
+    entitledProviderIds: entitledRules.map((rule) => rule.providerId)
+  }
+  const servableIds = familyAnswers.providerCredentials.map((row) => row.providerId)
+  answer = (ask) => answerHeadlessAsk(connection, ask, input.credentials, familyAnswers)
   for (const ask of earlyAsks.splice(0)) {
     answer(ask)
   }
   try {
-    const table = readZcodeBuiltinTable(launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null)
-    await pushZcodeAccountConfig(connection, table, input.credentials)
+    await pushZcodeAccountConfig(connection, copyTable, input.credentials, familyGate, servableIds)
     const resumed = await connection.request(
       'session/resume',
       { sessionId: input.providerSessionId },
@@ -96,34 +126,18 @@ async function withZcodeHeadlessConnection<T>(input: {
     })
   } finally {
     await connection.close().catch(() => undefined)
+    await launch.release?.().catch(() => undefined)
   }
 }
 
-function answerHeadlessAsk(
+/** Exported for the settlement contract drive (plan 04-06); the spawn path is the only runtime caller. */
+export function answerHeadlessAsk(
   connection: ZcodeAppServerConnection,
-  ask: { method: string; id: number | string },
-  credentials: ZcodeChatCredentials | null
+  ask: { method: string; id: number | string; params?: unknown },
+  credentials: ZcodeChatCredentials | null,
+  familyAnswers?: ZcodeFamilyAskAnswers
 ): void {
-  if (ask.method === 'session/requestRuntimePreferences') {
-    connection.respond(ask.id, {
-      nativeSearchEnhancementsEnabled: false,
-      memoryEnabled: false,
-      askUserQuestionAutoResolutionEnabled: false
-    })
-    return
-  }
-  if (ask.method === 'interaction/requestProviderRuntimeHeaders') {
-    if (credentials) {
-      connection.respond(ask.id, {
-        headersApplied: true,
-        requestAuth: { apiKey: credentials.apiKey }
-      })
-    } else {
-      connection.respondWithError(ask.id, -32000, 'no coding plan key is available to Orca')
-    }
-    return
-  }
-  connection.respondWithError(ask.id, -32601, `Orca does not answer ${ask.method}`)
+  answerZcodeBootAsk(connection, ask, credentials, familyAnswers)
 }
 
 /** The session's full message list, oldest first, read a page at a time. */
@@ -145,8 +159,7 @@ async function readZcodeMessages(
     }
     for (const row of rows) {
       const info = readRecord(readRecord(row)?.info)
-      const role = readString(info?.role)
-      const messageId = readString(info?.messageId)
+      const [role, messageId] = [readString(info?.role), readString(info?.messageId)]
       if (role && messageId) {
         // Injected context rows (environment, model, skills, reminders) are user-role rows with
         // a semantics source; a person's prompt never carries one (probed on a live backend).
@@ -211,15 +224,12 @@ async function forkZcodeForRewindHistory(
  * Copy the conversation through the selected turn. The anchor is the turn's own input message id:
  * the fork keeps that message plus its reply, so the boundary's opener key lands exactly.
  */
-export async function copyZcodeConversation(input: {
-  environment: NodeJS.ProcessEnv
-  commandSettings?: StructuredAgentCommandSettings
-  credentials: ZcodeChatCredentials | null
-  providerSessionId: string
-  /** The selected turn's opener input message id (checkpoint.rootMessage.uuid). */
-  throughMessageId: string | null
-  signal?: AbortSignal
-}): Promise<ZcodeConversationCopy> {
+export async function copyZcodeConversation(
+  input: ZcodeHeadlessCopyLaunch & {
+    /** The selected turn's opener input message id (checkpoint.rootMessage.uuid). */
+    throughMessageId: string | null
+  }
+): Promise<ZcodeConversationCopy> {
   try {
     return await withZcodeHeadlessConnection({
       environment: input.environment,
@@ -265,20 +275,16 @@ export async function copyZcodeConversation(input: {
  * own message id, the fork targets the message right before it; a first prompt rewinds to a blank
  * session, since zcode's fork target cannot express an empty history.
  */
-export async function forkZcodeForRewind(input: {
-  environment: NodeJS.ProcessEnv
-  commandSettings?: StructuredAgentCommandSettings
-  credentials: ZcodeChatCredentials | null
-  /** The session the cut rides; a retained ancestor keeps its rows under its own id. */
-  providerSessionId: string
-  /** The removed prompt's input message id (beforeMessage.uuid from the host's rewind cut). */
-  cutMessageId: string | null
-  /** The session the chat resumes after the rewind: the provider handle chain's head. */
-  replacesSessionId: string
-  /** The workspace a blank-session rewind creates in (the chat's launch directory). */
-  workspaceCwd: string
-  signal?: AbortSignal
-}): Promise<
+export async function forkZcodeForRewind(
+  input: ZcodeHeadlessCopyLaunch & {
+    /** The removed prompt's input message id (beforeMessage.uuid from the host's rewind cut). */
+    cutMessageId: string | null
+    /** The session the chat resumes after the rewind: the provider handle chain's head. */
+    replacesSessionId: string
+    /** The workspace a blank-session rewind creates in (the chat's launch directory). */
+    workspaceCwd: string
+  }
+): Promise<
   { ok: true; fork: AgentSessionRewindFork } | { ok: false; reason: AgentSessionRewindReason }
 > {
   try {
@@ -338,9 +344,9 @@ function copyFailure(error: unknown): ZcodeConversationCopyRefusedError {
 }
 
 function readRecord(value: unknown): Record<string, unknown> | null {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
-      (value as Record<string, unknown>)
+    ? (value as Record<string, unknown>)
     : null
 }
 

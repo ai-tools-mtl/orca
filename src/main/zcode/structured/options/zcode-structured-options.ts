@@ -1,5 +1,5 @@
 import type { AgentSessionModelOption } from '../../../../shared/agent-session/options/model-catalog/agent-session-model-option'
-import { contextUsageField, readAvailabilityRow } from './zcode-options-wire-shapes'
+import { adoptAvailabilityRows, contextUsageField } from './zcode-options-wire-shapes'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
 import type { ZcodeStructuredSessionLiveOptions } from './zcode-live-options'
 import {
@@ -7,6 +7,11 @@ import {
   parseZcodeModelOption
 } from '../launch/zcode-structured-launch-resolution'
 import { ZcodeCollaborationModes } from './zcode-collaboration-modes'
+import {
+  zcodeBuiltinModelIds,
+  type ZcodeBuiltinTableRead
+} from '../credentials/zcode-account-config-push'
+import { zcodeAccountProviderOfPlain } from '../credentials/zcode-chat-credentials'
 
 // zcode session options: model (`session/setModel`, value `providerId/modelId`), effort (the
 // model's reasoning level, sent on the same setModel), and Build/Plan (`session/setMode`).
@@ -15,7 +20,8 @@ import { ZcodeCollaborationModes } from './zcode-collaboration-modes'
 export type ZcodeModelAvailability = {
   id: string
   label: string
-  providerLabel?: string
+  /** Every row names this: the backend's label, the personal config's name, else the provider id. */
+  provider: string
   contextWindow?: number
   reasoningLevels: { value: string; label: string }[]
   defaultLevel?: string
@@ -25,10 +31,15 @@ export class ZcodeStructuredOptions {
   private models: ZcodeModelAvailability[] = []
   private declaredModels: { providerId: string; modelId: string }[] = []
   private thoughtLevels: { value: string; label: string }[] = []
+  /** Friendly names from the personal provider config, shown before the bare provider ids. */
+  private providerNames: ReadonlyMap<string, string> = new Map()
   private currentModelId: string | null = null
   private collaborationModes = new ZcodeCollaborationModes()
   /** The level a completed write or the projection last accepted for the current model. */
   private selectedEffort: { modelId: string; level: string } | null = null
+  /** The armed Desktop-login mirror (the launch's builtin table; null until open passes it). */
+  private mirrorTable: ZcodeBuiltinTableRead | null = null
+  private mirrorCredentialsPresent = false
 
   /**
    * The models the account push declared. The backend's `model.available` lists only the live
@@ -45,10 +56,15 @@ export class ZcodeStructuredOptions {
     this.rebuildModels()
   }
 
+  /** The personal config's provider names, resolved once at open. */
+  adoptProviderNames(names: ReadonlyMap<string, string>): void {
+    this.providerNames = names
+    this.rebuildModels()
+  }
+
   /** The model registry snapshot a `state.updated` push carried. */
   adoptAvailability(available: unknown, current: unknown): void {
-    const entries = Array.isArray(available) ? available : []
-    this.models = entries.flatMap(readAvailabilityRow)
+    this.models = adoptAvailabilityRows(this.models, available, this.providerNames)
     // `state.updated` names the current model with a `ref` wrapper or directly (probe shape).
     const currentRecord = readRecord(current)
     const currentRef = readRecord(currentRecord?.ref)
@@ -62,6 +78,72 @@ export class ZcodeStructuredOptions {
       })
     }
     this.rebuildModels()
+    this.mirrorBuiltinPlanRows()
+  }
+
+  /**
+   * The refused/no-op push's mirror (a standalone runtime manages its own account and the
+   * backend's `model.available` lists only the live selection): the builtin table the runtime
+   * booted from keeps its own account provider's catalog selectable. The current model lands
+   * via a later push than open, so the table is armed here and the pass re-runs on every
+   * identity-carrying update; a push-declared chat is never overwritten.
+   */
+  armBuiltinPlanMirror(table: ZcodeBuiltinTableRead | null, credentialsPresent: boolean): void {
+    this.mirrorTable = table
+    this.mirrorCredentialsPresent = credentialsPresent
+    this.mirrorBuiltinPlanRows()
+  }
+
+  private mirrorBuiltinPlanRows(): void {
+    if (this.mirrorTable === null || this.mirrorCredentialsPresent) {
+      return
+    }
+    const current = parseZcodeModelOption(this.currentModelId ?? '')
+    if (!current) {
+      return
+    }
+    // The bound plain shape (zai-api) holds a single model — the account provider's catalog is
+    // the plan's menu, and the same modelId re-points through the account spelling (the
+    // reference front.go binding: "the builtin zai-api scope holds a single model").
+    const accountProviderId = zcodeAccountProviderOfPlain(current.providerId)
+    const menuProviderId = accountProviderId ?? current.providerId
+    if (accountProviderId !== null && this.currentModelId !== null) {
+      const bound = formatZcodeModelOption({
+        providerId: accountProviderId,
+        modelId: current.modelId
+      })
+      if (this.currentModelId !== bound) {
+        if (this.selectedEffort?.modelId === this.currentModelId) {
+          this.selectedEffort = { modelId: bound, level: this.selectedEffort.level }
+        }
+        this.currentModelId = bound
+        this.rebuildModels()
+      }
+    }
+    if (this.declaredModels.length > 0) {
+      return
+    }
+    this.adoptDeclaredModels(
+      zcodeBuiltinModelIds(this.mirrorTable, menuProviderId).map((modelId) => ({
+        providerId: menuProviderId,
+        modelId
+      }))
+    )
+  }
+
+  /** The bound plain scope's single model is shadowed by its account catalog once mirrored. */
+  private plainScopeShadowed(id: string): boolean {
+    if (this.mirrorTable === null || this.mirrorCredentialsPresent) {
+      return false
+    }
+    const separator = id.indexOf('/')
+    if (separator <= 0) {
+      return false
+    }
+    return (
+      zcodeAccountProviderOfPlain(id.slice(0, separator)) !== null &&
+      this.declaredModels.some((row) => row.modelId === id.slice(separator + 1))
+    )
   }
 
   /** Declared entries keep every plan model selectable; availability entries add rich facts. */
@@ -72,12 +154,16 @@ export class ZcodeStructuredOptions {
       merged.set(id, {
         id,
         label: declared.modelId,
+        provider: this.providerNames.get(declared.providerId) ?? declared.providerId,
         reasoningLevels: this.thoughtLevels
       })
     }
     for (const model of this.models) {
       // The model's own reported facts outrank the generic placeholder: a row listing fewer
       // levels than the generic menu is still the authoritative one for that model.
+      if (this.plainScopeShadowed(model.id)) {
+        continue
+      }
       const existing = merged.get(model.id)
       const richer = model.reasoningLevels.length > 0 ? model : (existing ?? model)
       merged.set(model.id, richer)
@@ -105,6 +191,7 @@ export class ZcodeStructuredOptions {
       level && this.currentModelId ? { modelId: this.currentModelId, level } : this.selectedEffort
     const mode = readRecord(record?.mode)
     this.adoptMode(readString(mode?.current))
+    this.mirrorBuiltinPlanRows()
   }
 
   get modelId(): string | null {
@@ -113,10 +200,9 @@ export class ZcodeStructuredOptions {
 
   /** The picker label of a model id, or its bare model name when nothing lists it. */
   modelLabelOf(id: string | null): string | null {
-    if (!id) {
-      return null
-    }
-    return this.models.find((entry) => entry.id === id)?.label ?? id.split('/').at(-1) ?? id
+    return id
+      ? (this.models.find((entry) => entry.id === id)?.label ?? id.split('/').at(-1) ?? id)
+      : null
   }
 
   get mode(): string | null {
@@ -124,8 +210,7 @@ export class ZcodeStructuredOptions {
   }
 
   private effortOf(modelId: string | null): string | undefined {
-    const found = this.models.find((model) => model.id === modelId)
-    return found?.defaultLevel
+    return this.models.find((model) => model.id === modelId)?.defaultLevel
   }
 
   /** The level the session last accepted for this model, else the model's default. */
@@ -141,7 +226,7 @@ export class ZcodeStructuredOptions {
     const models: AgentSessionModelOption[] = this.models.map((model) => ({
       id: model.id,
       label: model.label,
-      description: model.providerLabel ?? model.id,
+      provider: model.provider,
       isDefault: false,
       ...(model.defaultLevel ? { defaultEffort: model.defaultLevel } : {}),
       efforts: model.reasoningLevels
@@ -166,8 +251,11 @@ export class ZcodeStructuredOptions {
     }
   }
 
-  /** The level a switch carries: the target's own default, else a level the target lists, else its lowest. */
-  private levelForSwitch(modelId: string): string {
+  /** The level a switch carries: the target's own default, else a level the target lists, else
+   *  none at all. A global thought level is never carried onto a model that does not list it —
+   *  the runtime refuses it (the SubQ Savant field case: "Reasoning effort \"low\" is not
+   *  supported by new-provider/subq-savant-latest"). */
+  private levelForSwitch(modelId: string): string | undefined {
     const declared = this.models.find((entry) => entry.id === modelId)
     // A carried-over level must be one the target lists — the chat's current model's default
     // may name a level the target does not offer, and the switch would be refused or stored wrong.
@@ -176,9 +264,7 @@ export class ZcodeStructuredOptions {
     return (
       declared?.defaultLevel ??
       listed(this.effortOf(this.currentModelId)) ??
-      declared?.reasoningLevels[0]?.value ??
-      this.thoughtLevels[0]?.value ??
-      'low'
+      declared?.reasoningLevels[0]?.value
     )
   }
 
@@ -230,15 +316,16 @@ export class ZcodeStructuredOptions {
             providerId: model.providerId,
             modelId: model.modelId,
             // Models whose menu demands a level (GLM-5.3-Flash) refuse a bare switch; the
-            // follow-up effort write carries the person's real pick.
-            options: { reasoningLevel: level }
+            // follow-up effort write carries the person's real pick. A model that lists no
+            // levels gets the bare switch — never a global thought level it would refuse.
+            ...(level ? { options: { reasoningLevel: level } } : {})
           },
           persistAsWorkspaceLastUsed: false
         },
         { timeoutMs }
       )
       this.currentModelId = value
-      this.selectedEffort = { modelId: value, level }
+      this.selectedEffort = level ? { modelId: value, level } : null
       return { model: value }
     }
     if (key === 'effort') {

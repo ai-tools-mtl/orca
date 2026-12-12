@@ -1050,7 +1050,7 @@
 1 src/main/runtime/agent-session/installation/structured-agent-runtime-registrations.ts # claude launch plus the zcode adapter join (one-shot probes)
 1 src/main/runtime/agent-session/installation/structured-agent-session-host-assembly.ts
 1 src/main/runtime/agent-session/installation/structured-agent-session-runtime.ts
-2 src/main/runtime/agent-session/model-catalog/structured-agent-model-catalog-discovery.ts # zcode probe joins the codex catalog startup
+3 src/main/runtime/agent-session/model-catalog/structured-agent-model-catalog-discovery.ts # zcode probe joins the codex catalog startup; +1 plan 07-02: resolveZcodeChatCredentials reaches the same one-shot sync reads through the switch-gated exchange wire
 1 src/main/runtime/agent-session/ownership/agent-session-claim-identity.ts
 4 src/main/runtime/agent-session/ownership/agent-session-process-identity-probe.ts
 1 src/main/runtime/agent-session/records/agent-session-record-store-slot.ts
@@ -1433,24 +1433,30 @@
 1 src/main/wsl/orcad/wsl-orcad-liveness-wiring.ts
 1 src/main/wsl/orcad/wsl-orcad-pairing-repair.ts
 1 src/main/zcode/app-server/zcode-app-server-connection.ts # one-shot spawn-absence probe on the app-server spawn
+1 src/main/zcode/desktop/zcode-desktop-credential-store.ts # one-shot Desktop-login chain store read per recognition (chat start); the sync bounded reader is plan 06-01's recorded exception (zcode-v2-plan-credentials.ts precedent, D-11 verbatim copy)
+6 src/main/zcode/desktop/zcode-desktop-entitlement.ts # one-shot Desktop-login chain gate per recognition (chat start); setting.json/store reads via the same sync bounded reader, plan 06-01's recorded exception; 07-01's shared resolveDesktopLoginChain behind both exports adds two caller references, same one charge per recognition
+7 src/main/zcode/desktop/zcode-desktop-keyring-key.ts # one-shot Desktop-login chain keyring read per recognition (chat start); realpathSync is the keyring account digest, plan 06-01's recorded exception
+2 src/main/zcode/desktop/zcode-credential-cipher-ask.ts # one-shot keyring-key load per mid-turn cipher ask through the 06-01 reader (realpathSync account digest — plan 06-01's recorded exception, D-11 verbatim reuse)
 7 src/main/zcode/hook-service.ts # zcode-app-cli setting.json is read on the same one-shot startup, toggle and uninstall paths as config.json
 1 src/main/zcode/structured/catalog/zcode-at-rest-commands.ts # one-shot at-rest catalog launch probe
 4 src/main/zcode/structured/catalog/zcode-model-catalog-probe.ts # one-shot model catalog probe: launch, table and executable-missing reads
 4 src/main/zcode/structured/conversation/zcode-conversation-copy.ts # one-shot fork backend launch, table and credential reads
-1 src/main/zcode/structured/credentials/zcode-chat-credentials.ts # one-shot v2 plan credential read per chat start
+9 src/main/zcode/structured/credentials/zcode-chat-credentials.ts # one-shot v2 plan credential read per chat start; + the Desktop-login recognition composition (same one-shot read chain, plan 06-01); +6 plan 07-02's exchange arm: resolveZcodeDesktopLoginToken is the widened 06-01 seam (same one-shot chain) and the one-shot-per-process production wire reads the real runtime version through zcode-runtime-resolution's launch reader (the recorded sync header technique) — reached only behind the ship-off switch on the first entitled arm; +1 plan 07-03's outcome wrapper: resolveZcodeChatCredentialOutcome is the same resolve body under its outcome name (the identical one-shot chain, one extra named reference)
+1 src/main/zcode/structured/credentials/zcode-family-credentials.ts # one-shot session-open family answer; readZcodeV2ProviderApiKey shares the sync managed-key getter (the zcode-v2-plan-credentials.ts precedent, same one-shot store read)
+2 src/main/zcode/structured/naming/zcode-text-tasks.ts # the shared text-task engine's launch construction (zcodeHeadlessLaunch) and builtin-table read (readZcodeBuiltinTable) — the same two one-shot calls the naming run carried at its old path (the engine moved here from zcode-naming-run.ts, plan 08-04)
 4 src/main/zcode/structured/launch/zcode-headless-launch.ts # one-shot headless launch: bundled version, runtime and provider table probes
-10 src/main/zcode/structured/launch/zcode-runtime-resolution.ts # one-shot runtime resolution: bundled discovery, ASAR version and provider table probes
+12 src/main/zcode/structured/launch/zcode-runtime-resolution.ts # one-shot runtime resolution: bundled discovery, ASAR version and provider table probes; +2 for plan 06-02's launch integration — withVersionEnv re-reads the bundle's own version per winning launch (the pre-existing readAsarPackageVersion sync header technique, kept untouched by the plan) and the discovery winner's mount/unmount fs is async (plan 06-02 recorded exception, one-shot per chat start)
 4 src/main/zcode/structured/launch/zcode-structured-launch-resolution.ts # same one-shot launch resolution probes as zcode-headless-launch
-2 src/main/zcode/structured/naming/zcode-naming-run.ts # one-shot naming run launch and table read
-1 src/main/zcode/structured/session-lifecycle/zcode-runtime-registration.ts # the registration's adapter factory calls zcodeStructuredLaunchPart, a one-shot launch probe
+4 src/main/zcode/structured/session-lifecycle/zcode-runtime-registration.ts # the registration's adapter factory calls zcodeStructuredLaunchPart, a one-shot launch probe; +2 plan 07-02: resolveZcodeChatCredentials reaches the same one-shot sync reads through the switch-gated exchange wire (v2 read plus the launch-reader version source); +1 plan 07-03: resolveChatCredentialOutcome passes the same resolve's outcome form beside the silent wrapper (no new call — one named reference to the identical switch-gated chain)
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-session-acquisition.ts # one-shot session acquisition probe
 2 src/main/zcode/structured/session-lifecycle/zcode-structured-session-fork.ts # one-shot fork/rewind backend probes
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-session-open.ts # one-shot table read on session open
+1 src/main/zcode/structured/session-lifecycle/zcode-structured-session-server-request.ts # the cipher arm answers a mid-turn ask via the 06-01 keyring reader (one-shot per ask — plan 06-05's arm rides plan 06-01's recorded realpathSync exception)
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-session.ts # one-shot session open probe
 1 src/main/zcode/structured/session-lifecycle/zcode-structured-start.ts # one-shot table read on session start
 1 src/main/zcode/structured/zcode-runtime-metadata.ts # one-shot command capability read
 3 src/main/zcode/zcode-plan-credential-commands.ts
-3 src/main/zcode/zcode-v2-plan-credentials.ts
+5 src/main/zcode/zcode-v2-plan-credentials.ts # +2: readZcodeV2ProviderApiKey shares the sync managed-key getter — one session-open family answer (one-shot)
 2 src/shared/agent-hook-listener/command-code-transcript.ts
 3 src/shared/agent-hook-listener/grok-result-discovery.ts
 1 src/shared/agent-hook-listener/normalization/normalize-hook-payload.ts

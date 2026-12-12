@@ -1,4 +1,5 @@
 import { AGENT_CHAT_PERMISSION_MODE_OPTION_ID } from '../../../agent-launch/permissions/agent-chat-permission-mode-option-id'
+import { TEXT_ACTION_DEFAULT_MODEL } from '../../../agent-launch/picker/agent-launch-picker-text-action'
 import { unlistedModelLabel } from '../../../agent-session/options/model-catalog/model-id-label'
 import { classifyAgentModels } from '../../../agent-session/options/model-catalog/legacy-agent-models'
 import type {
@@ -95,7 +96,14 @@ function optionDescriptor(args: {
       option.id === 'serviceTier'
         ? [...option.kind.choices]
         : choiceWithCurrent(option.kind.choices, tracked)
-    if (choices.length <= 1) {
+    // An effort with a single named level is still a real value ('enabled' on some providers);
+    // every other single-choice select is noise and stays dropped.
+    const singleNamedEffort =
+      option.id === 'effort' &&
+      choices.length === 1 &&
+      choices[0]!.value !== TEXT_ACTION_DEFAULT_MODEL &&
+      choices[0]!.value.toLowerCase() !== 'default'
+    if (choices.length <= 1 && !singleNamedEffort) {
       return null
     }
     const currentValue =
@@ -234,10 +242,11 @@ export function nativeChatSessionOptionDescriptors(args: {
   // Callers reconcile tracked models into choices first; the trigger must never show an unlisted selection.
   // Legacy rows fold away like the launch picker's; a picker opens the section when the chat is on one.
   const { legacy, hidden } = classifyAgentModels(agent, args.legacyInventory ?? models)
-  const modelChoices = models.map(({ id, label, description }) => ({
+  const modelChoices = models.map(({ id, label, description, provider }) => ({
     value: id,
     label,
     ...(description ? { description } : {}),
+    ...(provider ? { provider } : {}),
     ...(legacy.has(id) ? { legacy: true as const } : {}),
     ...(hidden.has(id) && id !== model.currentId ? { hidden: true as const } : {})
   }))

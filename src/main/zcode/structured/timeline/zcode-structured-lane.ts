@@ -9,7 +9,9 @@ import {
   neverThrowingStructuredAgentSessionLogger,
   type StructuredAgentSessionLogger
 } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+import type { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
 import { ZcodeTimelineTranslator } from './zcode-timeline-translator'
+import { redactZcodeJournalSecrets } from '../../desktop/zcode-journal-secret-sieve'
 
 const BACKPRESSURE_RETRY_MS = 250
 
@@ -22,6 +24,8 @@ export type ZcodeStructuredLaneDeps = {
   generation: string
   providerSessionId: string
   logger: StructuredAgentSessionLogger
+  /** The child-frame linkage the session owns; the translator and (04-03) the roster share one registry. */
+  linkage?: ZcodeSubagentLinkage | null
   /** First provider event confirms receipt of an Orca send, naming its provider turn when known. */
   onInputAccepted: (
     clientMessageId: string,
@@ -39,6 +43,7 @@ export class ZcodeStructuredLane {
   private readonly backlog: ProviderTimelineEvent[] = []
   private readonly turnWatchers = new Set<() => void>()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private sieved = false
   private failed = false
   private ended = false
   private disposed = false
@@ -46,7 +51,10 @@ export class ZcodeStructuredLane {
 
   constructor(private readonly deps: ZcodeStructuredLaneDeps) {
     this.logger = neverThrowingStructuredAgentSessionLogger(deps.logger)
-    this.translator = new ZcodeTimelineTranslator({ providerSessionId: deps.providerSessionId })
+    this.translator = new ZcodeTimelineTranslator({
+      providerSessionId: deps.providerSessionId,
+      linkage: deps.linkage
+    })
     this.assembler = createProviderTimelineAssembler({
       sink: deps.sink,
       sessionId: deps.sessionId,
@@ -71,11 +79,16 @@ export class ZcodeStructuredLane {
     this.assembler.forgetCommand(turnId)
   }
 
+  /** Armed once at the lane's construction site: journal rows carry no credential, token or key (SC5). */
+  installJournalSecretSieve(): void {
+    this.sieved = true
+  }
+
   apply(events: readonly ProviderTimelineEvent[]): void {
     if (this.failed || this.disposed) {
       return
     }
-    this.backlog.push(...events)
+    this.backlog.push(...(this.sieved ? redactZcodeJournalSecrets(events) : events))
     this.drain()
   }
 

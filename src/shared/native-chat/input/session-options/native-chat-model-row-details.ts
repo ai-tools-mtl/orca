@@ -1,7 +1,7 @@
 import type { SessionOptionSelectChoice } from '../native-chat-session-options'
 
-/** Details distinguish catalog rows which share the same visible model name. */
-export function nativeChatModelDuplicateNameDetails(
+/** One picker row's secondary text: its provider, or the id when only a name collision needs separating. */
+export function nativeChatModelRowDetails(
   rows: readonly SessionOptionSelectChoice[],
   name: (choice: SessionOptionSelectChoice) => string
 ): ReadonlyMap<string, string> {
@@ -12,7 +12,10 @@ export function nativeChatModelDuplicateNameDetails(
   }
   const details = new Map<string, string>()
   for (const row of rows) {
-    if ((counts.get(name(row)) ?? 0) > 1) {
+    const provider = row.provider?.trim()
+    if (provider) {
+      details.set(row.value, provider)
+    } else if ((counts.get(name(row)) ?? 0) > 1) {
       details.set(row.value, row.description?.trim() || row.value)
     }
   }

@@ -13,6 +13,7 @@ import type {
   AgentJournalQuestionItem
 } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
+import type { ZcodeSubagentLinkage } from '../subagents/zcode-subagent-linkage'
 import { zcodeModelStreamingEvents, zcodeToolUpdatedEvents } from './zcode-tool-stream-translation'
 import { ZcodeGoalTracker, zcodeGoalSetEvents } from './zcode-goal-events'
 import { ZcodeTurnAttribution } from './zcode-turn-attribution'
@@ -29,11 +30,14 @@ export type ZcodePromptRequest = {
 
 export type ZcodeTimelineTranslatorOptions = {
   providerSessionId: string
+  /** The child-frame linkage; when present, mirrored child tool frames route to their child (D-01). */
+  linkage?: ZcodeSubagentLinkage | null
 }
 
 type TurnStartedPayload = {
   input?: unknown
   messageId?: unknown
+  inputId?: unknown
   queryId?: unknown
   foregroundExecutionId?: unknown
   inputSource?: unknown
@@ -43,15 +47,17 @@ export class ZcodeTimelineTranslator {
   readonly providerSessionId: string
   /** The provider key of the turn currently open, if any. */
   private openTurnKey: string | null = null
+  /** Whether the slot holds an open turn (a keyless open turn included). */
+  private slotOpen = false
   /** Sends awaiting their provider echo, by the exact input text sent. */
   private readonly inFlight: { clientMessageId: string; text: string }[] = []
-  /** Each turn key's provider input message id — the fork/rewind anchor session/messages matches. */
-  private readonly turnInputMessageIds = new Map<string, string>()
   private readonly attribution = new ZcodeTurnAttribution()
   private readonly goals = new ZcodeGoalTracker()
+  private readonly linkage: ZcodeSubagentLinkage | null
 
   constructor(options: ZcodeTimelineTranslatorOptions) {
     this.providerSessionId = options.providerSessionId
+    this.linkage = options.linkage ?? null
   }
 
   /** Arms a send so the next matching provider echo settles it. */
@@ -62,9 +68,8 @@ export class ZcodeTimelineTranslator {
   /** A send that never became a turn leaves the in-flight roster. */
   forgetSend(clientMessageId: string): void {
     const index = this.inFlight.findIndex((send) => send.clientMessageId === clientMessageId)
-    if (index !== -1) {
-      this.inFlight.splice(index, 1)
-    }
+    // deleteCount 0 at a miss is a no-op, so the found branch is the only remover.
+    this.inFlight.splice(index, index === -1 ? 0 : 1)
   }
 
   get currentTurnKey(): string | null {
@@ -82,14 +87,19 @@ export class ZcodeTimelineTranslator {
 
   /** The provider input message id a settled send's turn anchored on, for its rewind identity. */
   inputMessageIdOf(turnKey: string | null): string | null {
-    return turnKey !== null ? (this.turnInputMessageIds.get(turnKey) ?? null) : null
+    return this.attribution.inputMessageIdOf(turnKey)
   }
 
+  /** Whether the turn streamed assistant text — the no-delta reply poll's trigger read. */
+  streamedText = (turnKey: string | null): boolean => this.attribution.streamedText(turnKey)
+
   private join(turnKey: string | null): { thread: string; turn?: string } {
-    return {
-      thread: this.providerSessionId,
-      ...(turnKey ? { turn: turnKey } : {})
-    }
+    return { thread: this.providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
+  }
+
+  /** Tool cards with the linkage wired, so a mirrored child frame routes to its child. */
+  private toolUpdated(payload: unknown): ProviderTimelineEvent[] {
+    return zcodeToolUpdatedEvents(payload, this.openTurnKey, this.providerSessionId, this.linkage)
   }
 
   /** Translate one `session/event` notification into timeline events. */
@@ -99,9 +109,10 @@ export class ZcodeTimelineTranslator {
         // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
         return this.turnStarted(payload as TurnStartedPayload, at)
       case 'model.streaming':
+        this.attribution.noteTextDelta(this.openTurnKey, payload)
         return zcodeModelStreamingEvents(payload, this.openTurnKey, this.providerSessionId)
       case 'tool.updated':
-        return zcodeToolUpdatedEvents(payload, this.openTurnKey, this.providerSessionId)
+        return this.toolUpdated(payload)
       case 'turn.completed':
         return this.turnCompleted(payload, at)
       case 'turn.failed':
@@ -164,12 +175,11 @@ export class ZcodeTimelineTranslator {
     const events: ProviderTimelineEvent[] = []
     const inputText = readString(payload.input)
     const isBackground = payload.inputSource === 'background_task'
-    if (turnKey !== null && inputMessageId !== null) {
-      this.turnInputMessageIds.set(turnKey, inputMessageId)
-    }
-    this.attribution.started(inputMessageId, turnKey, isBackground)
+    this.attribution.noteInput(inputMessageId, turnKey)
+    this.attribution.started(inputMessageId, turnKey, isBackground, readString(payload.inputId))
     if (this.openTurnKey === null) {
       this.openTurnKey = turnKey
+      this.slotOpen = true
       events.push({ type: 'turn.open', ...(turnKey ? { turn: turnKey } : {}), at })
     } else if (turnKey && !isBackground) {
       this.openTurnKey = turnKey
@@ -201,33 +211,30 @@ export class ZcodeTimelineTranslator {
     const record = readRecord(payload)
     const usage = usageEvent(readTokenUsage(record?.usage), at, this.providerSessionId)
     // A background completion settles only its own turn — unless that turn had opened the idle
-    // foreground slot, in which case it closes the slot like any turn would.
-    const backgroundKey = this.attribution.settledBackgroundTurn(readString(record?.inputId))
-    if (backgroundKey !== null && backgroundKey !== this.openTurnKey) {
+    // foreground slot, in which case it closes the slot like any turn would. D-02's latch: only
+    // the open turn's own key ends it, exactly once; the bare fallback stays the slot's own.
+    if (!this.attribution.mayEnd(readString(record?.inputId), this.openTurnKey, this.slotOpen)) {
       return usage
     }
-    const events: ProviderTimelineEvent[] = [
-      {
-        type: 'turn.end',
-        ...(this.openTurnKey ? { turn: this.openTurnKey } : {}),
-        at,
-        state: 'completed',
-        outcome: record?.resultType === 'success' ? ('success' as const) : undefined,
-        ...(typeof record?.durationMs === 'number' ? { durationMs: record.durationMs } : {})
-      }
-    ]
-    if (usage.length > 0) {
-      events.push(usage[0]!)
+    const turnEnd: ProviderTimelineEvent = {
+      type: 'turn.end',
+      ...(this.openTurnKey ? { turn: this.openTurnKey } : {}),
+      at,
+      state: 'completed',
+      outcome: record?.resultType === 'success' ? ('success' as const) : undefined,
+      ...(typeof record?.durationMs === 'number' ? { durationMs: record.durationMs } : {})
     }
+    this.attribution.noteEnded(this.openTurnKey)
     this.openTurnKey = null
-    return events
+    this.slotOpen = false
+    return [turnEnd, ...usage]
   }
 
   private turnFailed(payload: unknown, at: number): ProviderTimelineEvent[] {
     const record = readRecord(payload)
-    // A background failure that never held the foreground slot ends quietly.
-    const backgroundKey = this.attribution.settledBackgroundTurn(readString(record?.inputId))
-    if (backgroundKey !== null && backgroundKey !== this.openTurnKey) {
+    // A background failure that never held the foreground slot ends quietly — as does any
+    // terminal the latch refuses (D-02): the ending stays exactly-once per turn key.
+    if (!this.attribution.mayEnd(readString(record?.inputId), this.openTurnKey, this.slotOpen)) {
       return []
     }
     const message =
@@ -254,6 +261,7 @@ export class ZcodeTimelineTranslator {
       }
     ]
     this.openTurnKey = null
+    this.slotOpen = false
     // Queued sends the failed turn carried stay in flight: a later echo still settles them.
     return events
   }
@@ -328,15 +336,15 @@ function readTokenUsage(usage: unknown): AgentSessionTokenUsage | null {
   if (!record || typeof record.totalTokens !== 'number') {
     return null
   }
-  const totalInput = typeof record.inputTokens === 'number' ? record.inputTokens : 0
-  const cacheRead = typeof record.cacheReadTokens === 'number' ? record.cacheReadTokens : 0
-  const cacheWrite = typeof record.cacheWriteTokens === 'number' ? record.cacheWriteTokens : 0
+  const count = (value: unknown): number => (typeof value === 'number' ? value : 0)
+  const gross = count(record.inputTokens)
+  const [read, write] = [count(record.cacheReadTokens), count(record.cacheWriteTokens)]
   return {
     // zcode's inputTokens is cache-INCLUSIVE; Orca's excludes cache.
-    inputTokens: Math.max(0, totalInput - cacheRead - cacheWrite),
-    cacheCreationInputTokens: cacheWrite,
-    cacheReadInputTokens: cacheRead,
-    outputTokens: typeof record.outputTokens === 'number' ? record.outputTokens : 0
+    inputTokens: Math.max(0, gross - read - write),
+    cacheCreationInputTokens: write,
+    cacheReadInputTokens: read,
+    outputTokens: count(record.outputTokens)
   }
 }
 

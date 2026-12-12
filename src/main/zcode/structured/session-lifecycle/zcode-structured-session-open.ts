@@ -1,15 +1,21 @@
 import type { StructuredAgentSessionProviderOpenResult } from '../../../native-chat/agent-session-wire/startup/structured-agent-session-provider-open-contract'
 import { providerTimelineSink } from '../../../native-chat/agent-session-timeline/provider-timeline-plan'
 import { readZcodeLevelChoices } from '../catalog/zcode-model-catalog-rows'
+import { requestZcodeSkillCatalog } from '../catalog/zcode-skill-catalog'
 import { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
+import { installZcodeJournalSecretSieve } from '../../desktop/zcode-journal-secret-sieve'
+import { ZcodeAppServerUnsupportedError } from '../../app-server/zcode-app-server-errors'
 import {
   pushZcodeAccountConfig,
+  readZcodeBuiltinProviderNames,
   readZcodeBuiltinTable
 } from '../credentials/zcode-account-config-push'
+import { readZcodePersonalProviderNames } from '../credentials/zcode-personal-provider-names'
 import { createStructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
 import { writeZcodeInstructions } from '../launch/zcode-structured-instructions'
 import { zcodeReadOnlyToolAllowlist } from '../prompts/zcode-structured-read-only'
 import type { ZcodeStructuredSession } from './zcode-structured-session'
+import { pushRefusalSentence } from './zcode-structured-session-state'
 
 // The open handshake: push the account snapshot, create or resume the provider session,
 // subscribe to its event stream, then apply the launch's model choice to a new session.
@@ -38,20 +44,48 @@ export async function openZcodeSession(
   const table = readZcodeBuiltinTable(
     session.deps.launch.providerEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
   )
+  // The runtime's `model.available` omits `providerLabel` for personal providers; the config's
+  // `providerName` rules keep those rows off bare ids ("new-provider").
+  session.options.adoptProviderNames(
+    new Map([
+      ...(await readZcodePersonalProviderNames(
+        session.deps.launch.providerEnv.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
+      )),
+      ...(table ? readZcodeBuiltinProviderNames(table) : new Map<string, string>())
+    ])
+  )
+  // The Desktop-login exchange's coded refusal joins the same pending capture (credentials
+  // resolved null through the outcome form): one say-so row publishes once the lane exists,
+  // reason names only — no credential material rides the capture, the log or the row.
+  if (session.deps.credentials === null && session.deps.exchangeRefusal) {
+    session.pendingPushRefusal = { reason: session.deps.exchangeRefusal, at: session.deps.now() }
+  }
   if (!session.accountPushed) {
     const firstPush = await pushZcodeAccountConfig(
       session.connection,
       table,
-      session.deps.credentials
+      session.deps.credentials,
+      session.deps.familyGate ?? null,
+      (session.deps.providerCredentials ?? []).map((row) => row.providerId)
     )
     session.accountPushed = firstPush.pushed
     // A refused push's declared ids are not selectable on this runtime; only a landed push menus them.
     session.declareModels(firstPush.pushed ? firstPush.declaredModels : [])
+    // The refusal rides the session as a coded reason; its status row publishes once the lane
+    // exists (the lane's deps need the provider session id). Reason names only — no credential
+    // material may ride the capture, the log or the row.
     if (firstPush.refusedStandaloneAccount) {
+      session.pendingPushRefusal = { reason: 'standalone-account', at: session.deps.now() }
       session.deps.logger?.warn('zcode CLI refused the account push; its models stay unavailable', {
         scope: 'zcode-account-push',
         sessionId
       })
+    } else if (firstPush.refusedUnsupported) {
+      session.pendingPushRefusal = { reason: 'push-unsupported', at: session.deps.now() }
+    } else if (!firstPush.pushed && firstPush.attempted) {
+      // The module's transient arm (a real push attempt failed without a coded refusal), not its
+      // quiet no-op for a missing builtin table or an account-less chat.
+      session.pendingPushRefusal = { reason: 'push-failed', at: session.deps.now() }
     }
     throwIfAborted()
   }
@@ -74,8 +108,17 @@ export async function openZcodeSession(
         ...sessionTools(session)
       },
       { timeoutMs: timeout, onReply: throwIfAborted }
-    )) as { session?: unknown } | null
+    )) as { session?: unknown; settings?: unknown } | null
     providerSessionId = readString(readRecord(readRecord(created)?.session)?.sessionId)
+    // The create reply is the registry's full read-back surface (the reference's dialect §8
+    // surface): its `model.available` lists every materialized provider's models — the plan's
+    // account rows, the full plain catalog and the personal providers — while the subscribe
+    // snapshot scopes to the live selection. Adopt it so the picker opens with the whole menu.
+    const createdSettings = readRecord(created?.settings)
+    if (createdSettings) {
+      const model = readRecord(createdSettings.model)
+      session.options.adoptAvailability(model?.available, model?.current)
+    }
   }
   if (!providerSessionId) {
     throw new Error('zcode app-server opened no session id')
@@ -105,7 +148,7 @@ export async function openZcodeSession(
     { timeoutMs: timeout, onReply: throwIfAborted }
   )) as { snapshot?: unknown } | null
   throwIfAborted()
-  const laneSink = providerTimelineSink(session.sinkForOpen())
+  const laneSink = providerTimelineSink(session.sink)
   if (!laneSink) {
     throw new Error('zcode chats need a journal sink that accepts transitions')
   }
@@ -115,30 +158,53 @@ export async function openZcodeSession(
     agent: 'zcode',
     generation: session.deps.generation,
     providerSessionId,
+    linkage: session.subagentLinkage,
     logger: session.deps.logger ?? createStructuredAgentSessionLogger(),
     now: session.deps.now,
-    onInputAccepted: (clientMessageId, providerTurnId, providerMessageId) =>
+    onInputAccepted: (clientMessageId, providerTurnId, providerMessageId) => {
       session.turns.accept(
         clientMessageId,
         providerTurnId,
         providerMessageId ?? session.lane?.translator.inputMessageIdOf(providerTurnId) ?? null
-      ),
+      )
+      // The accepted-turn echo is the roster's re-read trigger (D-03); it never fails the turn.
+      session.subagents.refresh('input-accepted').catch(() => undefined)
+    },
     onFailed: (reason) =>
       session.deps.forceClose(
         sessionId,
         `Orca stopped ZCode after its chat journal refused a write (${reason})`
       )
   })
+  installZcodeJournalSecretSieve(session.lane)
+  // The lane's construction is the first publishable moment (its deps required the provider
+  // session id), so a captured push refusal leaves here as exactly one coded status row.
+  const lane = session.lane
+  const pushRefusal = session.pendingPushRefusal
+  if (lane && pushRefusal) {
+    lane.apply([
+      {
+        type: 'item.open',
+        item: `${providerSessionId}:push-refusal:${pushRefusal.at}`,
+        body: { kind: 'status', text: pushRefusalSentence(pushRefusal.reason) }
+      }
+    ])
+    session.pendingPushRefusal = null
+  }
   // Couple journal backpressure to the provider reader: when the durable queue saturates it
   // pauses zcode's frames at the source instead of letting the lane's backlog grow unbounded.
   session.readingUnbind =
-    session.sinkForOpen().bindReadingControl?.({
+    session.sink.bindReadingControl?.({
       pauseReading: () => session.connection.pauseReading?.(),
       resumeReading: () => session.connection.resumeReading?.()
     }) ?? null
   adoptSnapshot(session, subscription?.snapshot)
   // Queued frames land before any live event can arrive during the model-write await.
   session.drainEarly()
+  // The refused/no-op/omitted push's fallback (the runtime owns its account): arm the table
+  // mirror so the picker keeps the runtime's own plan catalog once it names a current model.
+  // A landed push already declared the plan rows — a stored plain key does not count as one.
+  session.options.armBuiltinPlanMirror(table, session.accountPushed)
   // The person's saved model applies to new and resumed sessions alike: zcode's resumed
   // conversations keep their history but re-open on the backend's own last-used model.
   if (session.deps.launch.model) {
@@ -158,8 +224,10 @@ export async function openZcodeSession(
         .catch(() => undefined)
     }
   }
-  session.publishOptionsFromOpen()
-  session.probeCommands()
+  session.publishOptions()
+  probeChildCommands(session)
+  // The open-path roster refresh: fire-and-forget — the open must never fail because a read did.
+  session.subagents.refresh('open').catch(() => undefined)
   return {
     link: {
       linkId: `zcode-${session.deps.acquire.fence}-${providerSessionId}`.slice(0, 128),
@@ -221,6 +289,34 @@ function workspaceParams(session: ZcodeStructuredSession): {
   workspaceKey: string
 } {
   return { workspacePath: session.deps.launch.cwd, workspaceKey: session.deps.launch.cwd }
+}
+
+/** The open handshake's one catalog probe; an unsupported method keeps the client catalog. */
+function probeChildCommands(session: ZcodeStructuredSession): void {
+  const providerSessionId = session.providerSessionId
+  if (session.commands !== undefined || !providerSessionId) {
+    return
+  }
+  const workspace = {
+    workspacePath: session.deps.launch.cwd,
+    workspaceKey: session.deps.launch.cwd
+  }
+  void session.capabilities
+    .runWithFallback(
+      'skills/referenceCatalog',
+      () =>
+        requestZcodeSkillCatalog(
+          session.connection,
+          { workspace, sessionId: providerSessionId },
+          session.deps.requestTimeoutMs
+        ),
+      async () => null,
+      (error) => error instanceof ZcodeAppServerUnsupportedError
+    )
+    .then((commands) => {
+      session.commands = commands ?? session.commands
+    })
+    .catch(() => undefined)
 }
 
 /** Replay the subscribe snapshot's projection facts; message rows come from live replays. */

@@ -24,6 +24,7 @@ import type { AgentJournalTurnItem } from '../../../../shared/agent-session/jour
 import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
 import type { AgentSessionProviderHandleLink } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import type { AgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import type { StructuredAgentGenerateTextInput } from './structured-agent-generate-text-input'
 import type {
   AgentSessionExecutionLocation,
   AgentSessionProcessIdentity,
@@ -329,12 +330,7 @@ export type StructuredAgentSessionAdapter = AdapterControls & {
     fence: number
   }): Promise<StructuredAgentSessionLiveOptions>
   /** A fresh independent text task; never acquires or writes a turn in the chat. */
-  generateText?(input: {
-    agent: string
-    accountHome: AgentSessionAccountHome
-    prompt: string
-    shouldExecute?: () => boolean
-  }): Promise<string | null>
+  generateText?(input: StructuredAgentGenerateTextInput): Promise<string | null>
   /** Copy the provider conversation without changing the chat’s ID; omit for CLI-based forks. */
   copyConversation?(
     input: StructuredAgentSessionConversationCopyInput

@@ -3,7 +3,10 @@ import { homedir, platform, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
-import { readNodeFileSyncWithinLimit } from '../../shared/file-content/node-bounded-file-reader'
+import {
+  readNodeFileWithinLimit,
+  readNodeFileSyncWithinLimit
+} from '../../shared/file-content/node-bounded-file-reader'
 import { ZCODE_PLAN_SITE_BASE_URLS } from '../../shared/agent-accounts/usage-credentials/zcode-plan-sites'
 import { readSupportedZcodeV2Selection } from './zcode-v2-personal-overlay'
 
@@ -114,6 +117,45 @@ function decryptCredentialValue(
   return value
 }
 
+/** The enc:v2:env managed key, read lazily from the env secret or its file and memoized per
+ *  getter; the fingerprint guards which store entries the key may open. */
+function makeZcodeManagedKeyGetter(
+  v2Dir: string,
+  host: ZcodeCredentialHost
+): () => { key: Buffer; fingerprint: string } {
+  let cached: { key: Buffer; fingerprint: string } | null = null
+  return () => {
+    if (cached) {
+      return cached
+    }
+    const envSecret = host.env.ZCODE_CREDENTIAL_SECRET
+    const secretFile = host.env.ZCODE_CREDENTIAL_SECRET_FILE
+    if (envSecret && secretFile) {
+      throw new Error('Conflicting ZCode credential secret sources')
+    }
+    let secret = envSecret
+    if (!secret) {
+      const explicit = Boolean(secretFile)
+      const secretPath = secretFile
+        ? userPath(secretFile, host.home)
+        : join(v2Dir, 'credential-secret')
+      const { buffer, stats } = readNodeFileSyncWithinLimit(secretPath, MAX_SECRET_FILE_BYTES, {
+        regularFileOnly: true
+      })
+      if (!explicit && host.platform !== 'win32' && (stats.mode & 0o077) !== 0) {
+        throw new Error('Insecure ZCode credential secret file permissions')
+      }
+      if (buffer.length < MIN_SECRET_FILE_BYTES || buffer.length > MAX_SECRET_FILE_BYTES) {
+        throw new Error('Invalid ZCode credential secret size')
+      }
+      secret = buffer.toString('utf8')
+    }
+    const key = sha256(secret)
+    cached = { key, fingerprint: sha256(key).toString('hex').slice(0, 24) }
+    return cached
+  }
+}
+
 export function readZcodeV2PlanCredential(
   host = localZcodeCredentialHost()
 ): ZcodeV2PlanCredential {
@@ -149,37 +191,7 @@ export function readZcodeV2PlanCredential(
       { regularFileOnly: true }
     ).buffer.toString('utf8')
     const store = credentialSchema.parse(JSON.parse(rawStore))
-    let cachedManagedKey: { key: Buffer; fingerprint: string } | null = null
-    const getManagedKey = (): { key: Buffer; fingerprint: string } => {
-      if (cachedManagedKey) {
-        return cachedManagedKey
-      }
-      const envSecret = host.env.ZCODE_CREDENTIAL_SECRET
-      const secretFile = host.env.ZCODE_CREDENTIAL_SECRET_FILE
-      if (envSecret && secretFile) {
-        throw new Error('Conflicting ZCode credential secret sources')
-      }
-      let secret = envSecret
-      if (!secret) {
-        const explicit = Boolean(secretFile)
-        const secretPath = secretFile
-          ? userPath(secretFile, host.home)
-          : join(v2Dir, 'credential-secret')
-        const { buffer, stats } = readNodeFileSyncWithinLimit(secretPath, MAX_SECRET_FILE_BYTES, {
-          regularFileOnly: true
-        })
-        if (!explicit && host.platform !== 'win32' && (stats.mode & 0o077) !== 0) {
-          throw new Error('Insecure ZCode credential secret file permissions')
-        }
-        if (buffer.length < MIN_SECRET_FILE_BYTES || buffer.length > MAX_SECRET_FILE_BYTES) {
-          throw new Error('Invalid ZCode credential secret size')
-        }
-        secret = buffer.toString('utf8')
-      }
-      const key = sha256(secret)
-      cachedManagedKey = { key, fingerprint: sha256(key).toString('hex').slice(0, 24) }
-      return cachedManagedKey
-    }
+    const getManagedKey = makeZcodeManagedKeyGetter(v2Dir, host)
     const rawIdentity = store[`account-provider:${selection.providerId}:identity`]
     if (!rawIdentity) {
       return { status: 'unavailable' }
@@ -210,5 +222,46 @@ export function readZcodeV2PlanCredential(
     return error instanceof ZcodeOsKeychainCredentialError
       ? { status: 'error', reason: 'os-keychain' }
       : { status: 'error' }
+  }
+}
+
+/** One provider's provisioned plan key straight out of the v2 store, whatever the runtime's own
+ *  selection names; null when the identity or the key entry is absent or undecryptable. */
+export async function readZcodeV2ProviderApiKey(
+  providerId: string,
+  host = localZcodeCredentialHost()
+): Promise<string | null> {
+  try {
+    const base = userPath(host.env.ZCODE_DATA_BASE_DIR ?? host.home, host.home)
+    const v2Dir = join(base, '.zcode', 'v2')
+    const store = credentialSchema.parse(
+      JSON.parse(
+        (
+          await readNodeFileWithinLimit(join(v2Dir, 'credentials.json'), MAX_V2_FILE_BYTES, {
+            regularFileOnly: true
+          })
+        ).buffer.toString('utf8')
+      )
+    )
+    const getManagedKey = makeZcodeManagedKeyGetter(v2Dir, host)
+    const rawIdentity = store[`account-provider:${providerId}:identity`]
+    if (!rawIdentity) {
+      return null
+    }
+    const identity = decryptCredentialValue(rawIdentity, host, getManagedKey).trim()
+    if (!identity) {
+      return null
+    }
+    const rawKey =
+      store[
+        `account-provider:coding-plan:${providerId}:account:${encodeURIComponent(identity)}:api-key`
+      ]
+    if (!rawKey) {
+      return null
+    }
+    const apiKey = decryptCredentialValue(rawKey, host, getManagedKey).trim()
+    return apiKey && !/[\r\n]/.test(apiKey) ? apiKey : null
+  } catch {
+    return null
   }
 }

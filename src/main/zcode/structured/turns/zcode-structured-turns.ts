@@ -1,13 +1,21 @@
-import type { AgentJournalDispatchRejection } from '../../../../shared/agent-session/failures/agent-session-failure-words'
+import {
+  agentSessionFailureFact,
+  providerDiagnostic,
+  type ProviderDiagnostic
+} from '../../../../shared/agent-session/failures/agent-session-failure'
+import {
+  agentSessionFailureWords,
+  type AgentJournalDispatchRejection
+} from '../../../../shared/agent-session/failures/agent-session-failure-words'
 import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
-import { ZcodeAppServerRequestError } from '../../../zcode/app-server/zcode-app-server-errors'
 import type { ZcodeStructuredLane } from '../timeline/zcode-structured-lane'
 import type { ZcodeTimelineTranslator } from '../timeline/zcode-timeline-translator'
+import { classifyZcodeSendRefusal, ZCODE_SEND_REFUSAL_RECOVERY_WAIT_MS } from './zcode-send-refusal'
 
-// zcode's `session/send` answers acceptance immediately; turns end through events. Sends made
-// while a turn runs are queued BY THE BACKEND (steer events carry them), so Orca only tracks
-// which of its own sends still await a provider echo.
+// zcode's `session/send` answers acceptance immediately; turns end through events. A send made
+// while a turn runs is refused -32010 mid-turn and queued by the backend only post-terminal
+// (steer events carry it), so Orca only tracks which of its own sends still await a provider echo.
 
 /** The provider's receipt or explicit refusal for one send, as the host's follow-up reads it. */
 export type ZcodeSendSettlement =
@@ -26,6 +34,8 @@ export type ZcodeTurnsDeps = {
 
 export class ZcodeStructuredTurns {
   private readonly unsettled = new Set<string>()
+  /** Sends mid-recovery awaiting their single retry; each wait is one deferred timeout. */
+  private readonly recoveryWaits = new Map<string, ReturnType<typeof setTimeout>>()
   private ended = false
 
   constructor(private readonly deps: ZcodeTurnsDeps) {}
@@ -38,9 +48,36 @@ export class ZcodeStructuredTurns {
   dispatch(input: { clientMessageId: string; text: string }): { state: 'admitted' } {
     this.unsettled.add(input.clientMessageId)
     this.deps.translator()?.beginSend(input.clientMessageId, input.text)
+    const target = this.sendTargetSessionId()
+    if (target === null) {
+      // The chat never opened — nothing is sent to any session id, empty or otherwise.
+      this.rejectSend(
+        input.clientMessageId,
+        providerDiagnostic('the chat never opened a provider session', 'person')
+      )
+      return { state: 'admitted' }
+    }
+    this.sendOnce(input, target, false)
+    return { state: 'admitted' }
+  }
+
+  /**
+   * The resolved send target, or null when the chat never opened: an empty id never
+   * reaches the wire.
+   */
+  private sendTargetSessionId(): string | null {
+    const id = this.sessionId()
+    return id === '' ? null : id
+  }
+
+  private sendOnce(
+    input: { clientMessageId: string; text: string },
+    target: string,
+    recovered: boolean
+  ): void {
     void this.deps
       .connection()
-      .request('session/send', { sessionId: this.sessionId(), content: input.text })
+      .request('session/send', { sessionId: target, content: input.text })
       .then(
         (result) => {
           if (this.isAccepted(result)) {
@@ -50,18 +87,41 @@ export class ZcodeStructuredTurns {
           this.rejectUnknown(input.clientMessageId, 'zcode answered the send without accepting it')
         },
         (error: unknown) => {
-          if (error instanceof ZcodeAppServerRequestError && error.code === -32010) {
-            // A background notification turn holds the prompt lock; the send never landed.
-            this.rejectUnknown(input.clientMessageId, error.message)
+          const refusal = classifyZcodeSendRefusal(error, { turnOpen: this.turnOpen() })
+          if (refusal.kind === 'orphanedTurnLock' && !recovered) {
+            // Classified before any settle: the orphaned lock arms the one recovery —
+            // a stop on the parent session, one bounded wait, one retry of this send.
+            this.deps.connection().notify('session/stop', { sessionId: target })
+            this.awaitRetry(input, target)
             return
           }
-          this.rejectUnknown(
-            input.clientMessageId,
-            error instanceof Error ? error.message : String(error)
-          )
+          if (refusal.kind === 'other' && !recovered) {
+            this.rejectUnknown(
+              input.clientMessageId,
+              error instanceof Error ? error.message : String(error)
+            )
+            return
+          }
+          // Guard, repeat-send, and every refusal on the retry: rejected, never retried.
+          this.rejectSend(input.clientMessageId, refusal.reason)
         }
       )
-    return { state: 'admitted' }
+  }
+
+  private awaitRetry(input: { clientMessageId: string; text: string }, target: string): void {
+    const timer = setTimeout(() => {
+      this.recoveryWaits.delete(input.clientMessageId)
+      if (this.ended || !this.unsettled.has(input.clientMessageId)) {
+        return
+      }
+      this.sendOnce(input, target, true)
+    }, ZCODE_SEND_REFUSAL_RECOVERY_WAIT_MS)
+    timer.unref()
+    this.recoveryWaits.set(input.clientMessageId, timer)
+  }
+
+  private turnOpen(): boolean {
+    return this.deps.translator()?.currentTurnKey != null
   }
 
   private sessionId(): string {
@@ -112,17 +172,41 @@ export class ZcodeStructuredTurns {
     this.deps.settle({ clientMessageId, state: 'unknown', reason })
   }
 
+  private rejectSend(clientMessageId: string, reason: ProviderDiagnostic | undefined): void {
+    this.deps.translator()?.forgetSend(clientMessageId)
+    if (!this.unsettled.delete(clientMessageId)) {
+      return
+    }
+    this.deps.settle({
+      clientMessageId,
+      state: 'rejected',
+      ...agentSessionFailureWords(
+        agentSessionFailureFact('providerRejected', { neverReachedAgent: true, detail: reason }),
+        { surface: 'rejection', agentName: this.deps.agentName }
+      )
+    })
+  }
+
   /** Interrupt the running turn; the backend answers with turn.completed/turn.failed events. */
   async stop(): Promise<void> {
     if (this.ended) {
       return
     }
-    this.deps.connection().notify('session/stop', { sessionId: this.sessionId() })
+    const target = this.sendTargetSessionId()
+    if (target === null) {
+      // A chat that never opened has no turn to interrupt; nobody is notified.
+      return
+    }
+    this.deps.connection().notify('session/stop', { sessionId: target })
   }
 
   /** Teardown: every send still owed reads as delivery unknown, never as sent. */
   end(reason: string): void {
     this.ended = true
+    for (const timer of this.recoveryWaits.values()) {
+      clearTimeout(timer)
+    }
+    this.recoveryWaits.clear()
     // Set iteration tolerates deleting the current entry, so no snapshot copy is needed.
     for (const clientMessageId of this.unsettled) {
       this.deps.translator()?.forgetSend(clientMessageId)

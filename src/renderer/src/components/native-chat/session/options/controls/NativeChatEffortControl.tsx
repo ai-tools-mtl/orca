@@ -100,7 +100,9 @@ export function NativeChatEffortControl({
   // session that hasn't reported its effort stays unset.
   const level = ultracodeOn
     ? effortLevelUnderUltracode(stops, remembered)
-    : (current ?? stops.find((stop) => stop.value === TEXT_ACTION_DEFAULT_MODEL)?.value)
+    : (current ??
+      stops.find((stop) => stop.value === TEXT_ACTION_DEFAULT_MODEL)?.value ??
+      (stops.length === 1 ? stops[0]!.value : undefined))
   // A current value outside the stops (set by Arguments) is announced by name, not as a level.
   const unsetChoice = ultracodeOn
     ? undefined

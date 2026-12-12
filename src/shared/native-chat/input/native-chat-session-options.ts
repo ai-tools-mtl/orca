@@ -12,6 +12,8 @@ export type SessionOptionSelectChoice = {
   /** Text for a compact segment; `label` stays its accessible name. */
   shortLabel?: string
   description?: string
+  /** The provider the choice's model runs through, shown on its picker row. */
+  provider?: string
   /** Folded under More models; a matching search still lists it. */
   legacy?: true
   /** Listed only by a matching search; never set on the current choice. */

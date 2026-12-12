@@ -617,12 +617,14 @@ describe('restart resume bounded post-handover deadline invariants', () => {
 
   it('clears SendSettlement waiters to zero at deadline, clears deadline timers on early completion, and skips empty capsule writes', async () => {
     // Part 1: deadline aborts all stuck waiters and skips empty completeResume.
+    // The peak-overlap read needs both dispatches' waits inside one answer window; 120ms lost
+    // session B's journal setup on slow-disk hosts (2026-12-06, plan 08-04 machine finding).
     const stuckHarness = await createRestartHarness({
       sessions: [
         { sessionId: 'chat-stuck-a', behavior: 'hang' },
         { sessionId: 'chat-stuck-b', behavior: 'hang' }
       ],
-      answerWaitMs: 120
+      answerWaitMs: 1000
     })
     const stuckSetTimeoutSpy = vi.spyOn(globalThis, 'setTimeout')
     const stuckClearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout')
@@ -654,7 +656,7 @@ describe('restart resume bounded post-handover deadline invariants', () => {
     )
     expect(maxDelayTimers).toHaveLength(0)
     const boundedWaiterTimerIndices = stuckSetTimeoutSpy.mock.calls.flatMap(([, delay], index) =>
-      delay === 120 ? [index] : []
+      delay === 1000 ? [index] : []
     )
     expect(boundedWaiterTimerIndices.length).toBeGreaterThanOrEqual(2)
     expect(completeSpy).not.toHaveBeenCalled()

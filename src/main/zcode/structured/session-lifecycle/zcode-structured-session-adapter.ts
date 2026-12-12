@@ -17,20 +17,42 @@ import type {
 } from '../../../../shared/agent-session/options/protocol/agent-session-mcp'
 import type { ZcodeStructuredSession } from './zcode-structured-session'
 import { ZcodeAcquisitions } from './zcode-structured-session-acquisition'
+import {
+  registerZcodeCrashRestartCoordinator,
+  type ZcodeCrashRestartCoordinator
+} from './zcode-crash-restart'
+import { createZcodeCrashRestartCoordinator } from './zcode-crash-restart-coordinator'
 import { manageZcodeSessionMcp } from '../catalog/zcode-mcp'
 import { zcodeCopyConversation, zcodeForkForRewind } from './zcode-structured-session-fork'
 import { dispatchZcodeTurn } from './zcode-structured-session-dispatch'
 import { changeZcodeThreadGoal } from './zcode-structured-session-goal'
+import { DEFAULT_ZCODE_REQUEST_TIMEOUT_MS } from '../../app-server/zcode-app-server-connection'
 import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-session-state'
+
+// The host passes no request timeout, and the connection treats explicit null as unbounded —
+// "bounded by their caller". These runtime operations are that caller: a hung-but-alive child
+// must settle them (the stall watchdog's own roster read carries the same bound).
+const ZCODE_RUNTIME_OPERATION_TIMEOUT_MS = DEFAULT_ZCODE_REQUEST_TIMEOUT_MS
 
 export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdapter {
   private readonly sessions = new Map<string, ZcodeStructuredSession>()
   private readonly acquisitions: ZcodeAcquisitions
+  private readonly crashCoordinator: ZcodeCrashRestartCoordinator
   readonly atRestCommands: StructuredAgentSessionAdapter['atRestCommands']
 
   constructor(private readonly deps: ZcodeStructuredSessionAdapterDeps) {
     this.atRestCommands = deps.atRestCommands
     this.acquisitions = new ZcodeAcquisitions(deps, this.sessions)
+    this.crashCoordinator = createZcodeCrashRestartCoordinator({
+      deps,
+      sessions: this.sessions,
+      acquisitions: this.acquisitions,
+      windows: new Map()
+    })
+    // The crash-window coordinator the child exit arm consults (D-16): the restart re-runs
+    // the chat's own acquire path and swaps the stored session; the interrupted turn's
+    // settlement stays the exit arm's (no silent retry).
+    registerZcodeCrashRestartCoordinator(deps, this.crashCoordinator)
   }
 
   supportsLocation = (location: AgentSessionExecutionLocation): boolean =>
@@ -48,7 +70,11 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
 
   dispatch: StructuredAgentSessionAdapter['dispatch'] = async (input) => {
     const session = this.live(input.sessionId)
-    return dispatchZcodeTurn(session, input, this.deps.requestTimeoutMs ?? null)
+    return dispatchZcodeTurn(
+      session,
+      input,
+      this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS
+    )
   }
 
   answerPrompt: StructuredAgentSessionAdapter['answerPrompt'] = async (input) => {
@@ -80,7 +106,11 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
     try {
       // The write races its own timeout; the caller's signal (app quit) must cut the wait too.
       const write = waitForPromiseWithSignal(
-        session.setOption(input.key, input.value, this.deps.requestTimeoutMs ?? null),
+        session.setOption(
+          input.key,
+          input.value,
+          this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS
+        ),
         input.signal
       )
       return await write
@@ -138,10 +168,17 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
     const runs = this.deps.namingRuns
     return runs
       ? (input) =>
-          runs.generate({
-            prompt: input.prompt,
-            ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
-          })
+          input.textTaskOperation
+            ? runs.generateForOperation({
+                operation: input.textTaskOperation,
+                prompt: input.prompt,
+                ...(input.signal ? { signal: input.signal } : {}),
+                ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
+              })
+            : runs.generate({
+                prompt: input.prompt,
+                ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
+              })
       : undefined
   }
 
@@ -176,7 +213,7 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
       providerSessionId,
       change: input.change,
       replacesGoal: input.replacesGoal,
-      timeoutMs: this.deps.requestTimeoutMs ?? null,
+      timeoutMs: this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS,
       ...(input.signal ? { signal: input.signal } : {})
     })
     // zcode announces pause/resume/clear to nobody; the confirmed change is what the chat reads.
@@ -197,7 +234,7 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
       await session.connection.request(
         'session/compact',
         { sessionId: session.providerSessionId },
-        { timeoutMs: this.deps.requestTimeoutMs ?? null }
+        { timeoutMs: this.deps.requestTimeoutMs ?? ZCODE_RUNTIME_OPERATION_TIMEOUT_MS }
       )
     } catch (error) {
       session.lane?.forgetCommand(input.command.turnId)
@@ -268,6 +305,8 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
   }
 
   closeSession = (sessionId: string): Promise<boolean> => {
+    // A requested close seals its window machine: a late exit event never restarts (T-08-07).
+    this.crashCoordinator.closeSession(sessionId)
     this.acquisitions.retire(sessionId)
     return this.acquisitions.closeOwned(sessionId)
   }
@@ -277,8 +316,10 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
   releaseAcquisition = (input: { sessionId: string }): Promise<boolean> =>
     this.closeSession(input.sessionId)
 
-  forceCloseSession = (sessionId: string): Promise<boolean> =>
-    this.acquisitions.closeOwned(sessionId)
+  forceCloseSession = (sessionId: string): Promise<boolean> => {
+    this.crashCoordinator.closeSession(sessionId)
+    return this.acquisitions.closeOwned(sessionId)
+  }
 
   hasOwnedAcquisition = (sessionId: string): boolean => this.sessions.has(sessionId)
 

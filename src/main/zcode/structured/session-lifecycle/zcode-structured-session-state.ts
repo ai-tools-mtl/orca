@@ -3,6 +3,8 @@ import type { ZcodeAppServerConnection } from '../../app-server/zcode-app-server
 import type { AgentChatPermissionChoice } from '../../../../shared/agent-launch/permissions/agent-chat-permission-mode'
 import type { AgentJournalDispatchRejection } from '../../../../shared/agent-session/failures/agent-session-failure-words'
 import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
+import type { AgentChildWorkEvidence } from '../../../../shared/agent-status/child-work/agent-status-child-work-evidence'
+import type { StructuredAgentSessionChildWorkProducer } from '../../../native-chat/agent-session-wire/observations/structured-agent-session-subagent-rows'
 import type { StructuredAgentSessionEventSink } from '../../../native-chat/agent-session-wire/journal-ingress/structured-agent-session-event-sink'
 import type { StructuredAgentSessionAtRestCommands } from '../../../native-chat/agent-session-wire/options/structured-agent-session-at-rest-commands'
 import type {
@@ -14,9 +16,17 @@ import type { StructuredLaunchRequest } from '../../../runtime/agent-session/lau
 import type { StructuredAgentCommandSettings } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import type { ReadOnlySessionMode } from '../../../bots/bot-look-around-policy'
 import type { ZcodeSessionMcpServer } from '../../../bots/bot-tools-zcode'
-import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import type {
+  ZcodeChatCredentialOutcome,
+  ZcodeChatCredentials,
+  ZcodeChatExchangeRefusal
+} from '../credentials/zcode-chat-credentials'
+import type { ZcodeProviderCredential } from '../credentials/zcode-family-credentials'
+import type { ZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
 import type { ZcodeNamingRuns } from '../naming/zcode-naming-run'
 import type { ZcodeSendSettlement } from '../turns/zcode-structured-turns'
+import type { ZcodeCrashWindowPolicy } from './zcode-crash-restart'
+import type { ZcodeStructuredSession } from './zcode-structured-session'
 
 // How a durable session record becomes a zcode app-server process launch, and the child's wiring.
 
@@ -45,6 +55,8 @@ export type ZcodeStructuredLaunch = {
   forkedFromKey?: string
   /** Provider tables and app-version env the spawn must carry (agent env additions). */
   providerEnv: Record<string, string>
+  /** A packed-AppImage mount-at-launch's release; the launch teardown's finally calls it once. */
+  release?: () => Promise<boolean>
   /** A bot's standing instructions for this chat, written where ZCode reads them before it opens;
    *  null for any other chat. */
   instructions: string | null
@@ -68,6 +80,32 @@ export type ZcodeStructuredSessionEvent =
   | StructuredAgentSessionLifecycleEvent
   | { type: 'ended'; sessionId: string; reason: string }
 
+export type ZcodePendingPushRefusal = {
+  reason:
+    | 'standalone-account'
+    | 'push-unsupported'
+    | 'push-failed'
+    | 'exchange-key-missing'
+    | 'exchange-failed'
+  at: number
+}
+
+/** The one user-facing sentence per refusal reason; reason names only, never credential material. */
+export function pushRefusalSentence(reason: ZcodePendingPushRefusal['reason']): string {
+  switch (reason) {
+    case 'standalone-account':
+      return 'The plan models could not be attached: the ZCode runtime manages its own account.'
+    case 'push-unsupported':
+      return 'The plan models could not be attached: this ZCode runtime has no account-push method.'
+    case 'push-failed':
+      return 'The plan models could not be attached: the account push failed transiently.'
+    case 'exchange-key-missing':
+      return 'The plan models could not be attached: the ZCode Desktop login found no zcode-api-key on the account — create the key once in the z.ai console; the stored plan key path is unchanged.'
+    case 'exchange-failed':
+      return 'The plan models could not be attached: the ZCode Desktop login key exchange did not succeed this time; the stored plan key path applies.'
+  }
+}
+
 export type ZcodeStructuredSessionDeps = {
   acquire: StructuredAgentSessionAcquireInput
   generation: string
@@ -80,8 +118,27 @@ export type ZcodeStructuredSessionDeps = {
   resumeSessionId: string | null
   /** Orca's plan credentials for the account push and runtime-header asks, read at start. */
   credentials: ZcodeChatCredentials | null
+  /** The Desktop-login gate facts this start resolved; the account push declares their rules
+   *  beside the connected plan. Null entitles no extra rule. */
+  familyGate?: ZcodeDesktopFamilyGate | null
+  /** The per-provider keys runtime-header asks are answered with (each entitled provider's own
+   *  family credential); an entitled provider absent here refuses its ask. */
+  providerCredentials?: readonly ZcodeProviderCredential[]
+  /** The account provider ids this session's push entitles; their asks never fall back to
+   *  another family's key. */
+  entitledProviderIds?: readonly string[]
+  /** The Desktop-login exchange's coded refusal when this start's resolve failed there; the
+   *  open captures it once credentials are null and its one say-so row publishes through the
+   *  armed sieve. Reason names only — never credential material. */
+  exchangeRefusal?: ZcodeChatExchangeRefusal | null
   forceClose: (sessionId: string, reason: string) => void
   onSettled: (settlement: ZcodeSendSettlement) => void
+  /** Delivered after journal admission; producer is the reporting child's sink. */
+  onChildWorkEvidence?: (
+    sessionId: string,
+    evidence: AgentChildWorkEvidence[],
+    producer?: StructuredAgentSessionChildWorkProducer
+  ) => void
 }
 
 export type ZcodeStructuredSessionAdapterDeps = {
@@ -98,11 +155,31 @@ export type ZcodeStructuredSessionAdapterDeps = {
   logger?: StructuredAgentSessionLogger
   /** The plan credentials runtime-header asks are answered with; null declines them. */
   resolveChatCredentials: () => Promise<ZcodeChatCredentials | null>
+  /** The chat-open resolve's outcome form: carries the coded exchange refusal beside the
+   *  credentials so the session can say so once. Naming and fork paths keep the silent wrapper. */
+  resolveChatCredentialOutcome?: () => Promise<ZcodeChatCredentialOutcome>
   readProcessStartTime?: (pid: number) => Promise<number | null>
   mintLinkId?: () => string
   mintAcquisitionGeneration?: () => string
   now?: () => number
   requestTimeoutMs?: number
+  /** The crash-window restart's injected seams (D-16): the window policy and the re-launch
+   *  closure, so a contract drive can compress time. Absent, the adapter uses the real
+   *  bounds (ZCODE_CRASH_WINDOW_POLICY) and builds the re-launch from its own resolveLaunch
+   *  + start path — the production shape. */
+  crashRestart?: {
+    policy?: ZcodeCrashWindowPolicy
+    relaunch?: (input: {
+      sessionId: string
+      previousSession: ZcodeStructuredSession
+    }) => Promise<void>
+  }
+  /** Delivered after journal admission; producer is the reporting child's sink. */
+  onChildWorkEvidence?: (
+    sessionId: string,
+    evidence: AgentChildWorkEvidence[],
+    producer?: StructuredAgentSessionChildWorkProducer
+  ) => void
   /** The provider's exact receipt or explicit refusal for a send admitted earlier. */
   onDispatchSettledLate?: (
     settlement: {
