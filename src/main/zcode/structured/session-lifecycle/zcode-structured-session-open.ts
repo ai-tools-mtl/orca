@@ -82,7 +82,7 @@ export async function openZcodeSession(
       })
     } else if (firstPush.refusedUnsupported) {
       session.pendingPushRefusal = { reason: 'push-unsupported', at: session.deps.now() }
-    } else if (!firstPush.pushed && table !== null && session.deps.credentials !== null) {
+    } else if (!firstPush.pushed && firstPush.attempted) {
       // The module's transient arm (a real push attempt failed without a coded refusal), not its
       // quiet no-op for a missing builtin table or an account-less chat.
       session.pendingPushRefusal = { reason: 'push-failed', at: session.deps.now() }

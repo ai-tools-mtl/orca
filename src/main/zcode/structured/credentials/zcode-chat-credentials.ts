@@ -114,34 +114,13 @@ export type ZcodeChatCredentialOutcome = {
 export async function resolveZcodeChatCredentialOutcome(
   source: ZcodeChatAccountSource = {}
 ): Promise<ZcodeChatCredentialOutcome> {
-  // The stored Orca plan key is a plain zai-api credential, never a coding-plan credential (the
-  // field evidence: a valid usage key answers 1113 on coding-plan requests). It serves the plain
-  // provider only; the plan is signed by the runtime's own Desktop login, the v2 credential or
-  // the exchange token. No legacy plan typing is kept.
-  const apiKey = await readZcodePlanApiKeyOrNull()
-  const storedPlainKey = apiKey ? storedPlanKeyCredential(apiKey, source.site) : null
-  if (storedPlainKey !== null) {
-    return { credentials: storedPlainKey, exchangeRefusal: null }
-  }
-  const v2 = readZcodeV2PlanCredential(localZcodeCredentialHost())
-  // An explicit settings site is the connected plan; a v2 credential for the other family would
-  // entitle a plan the user did not select, so it only serves as the default.
-  if (v2.status === 'ok' && (!source.site || siteOfBaseUrl(v2.baseUrl) === source.site)) {
-    return {
-      credentials: {
-        site: siteOfBaseUrl(v2.baseUrl),
-        apiKey: v2.apiKey,
-        providerId: providerIdOfBaseUrl(v2.baseUrl)
-      },
-      exchangeRefusal: null
-    }
-  }
-  // The Desktop-login exchange arm — last, behind the ship-off switch. A resolved token returns;
-  // every coded failure falls through to null exactly as before the arm existed, with the coded
-  // refusal riding the outcome (D-02: Orca says so once, through the session's armed lane).
-  if (source.exchangeEnabled === true) {
+  // zcode-acp parity: the Desktop-login exchange IS the plan credential. It mints a short-lived
+  // token from the machine's Desktop sign-in; the push then declares the account provider and
+  // the runtime's header asks are answered with that token. Only an explicit settings false
+  // disables it (the switch text carries z.ai's stated risk for unsupported tools).
+  if (source.exchangeEnabled !== false) {
     const login = await resolveZcodeDesktopLoginToken({
-      site: source.site ?? 'bigmodel',
+      site: source.site ?? 'zai',
       ...source.exchangeLogin
     })
     if (login.status === 'entitled') {
@@ -168,6 +147,29 @@ export async function resolveZcodeChatCredentialOutcome(
             : 'exchange-failed'
       }
     }
+  }
+  // The v2 store's credential is plan-typed (its own account provider) when the Desktop login
+  // could not serve one.
+  const v2 = readZcodeV2PlanCredential(localZcodeCredentialHost())
+  // An explicit settings site is the connected plan; a v2 credential for the other family would
+  // entitle a plan the user did not select, so it only serves as the default.
+  if (v2.status === 'ok' && (!source.site || siteOfBaseUrl(v2.baseUrl) === source.site)) {
+    return {
+      credentials: {
+        site: siteOfBaseUrl(v2.baseUrl),
+        apiKey: v2.apiKey,
+        providerId: providerIdOfBaseUrl(v2.baseUrl)
+      },
+      exchangeRefusal: null
+    }
+  }
+  // The stored Orca plan key is a plain zai-api credential, never a coding-plan credential (the
+  // field evidence: a valid usage key answers 1113 on coding-plan requests). It serves the plain
+  // provider only; no legacy plan typing is kept.
+  const apiKey = await readZcodePlanApiKeyOrNull()
+  const storedPlainKey = apiKey ? storedPlanKeyCredential(apiKey, source.site) : null
+  if (storedPlainKey !== null) {
+    return { credentials: storedPlainKey, exchangeRefusal: null }
   }
   return { credentials: null, exchangeRefusal: null }
 }
