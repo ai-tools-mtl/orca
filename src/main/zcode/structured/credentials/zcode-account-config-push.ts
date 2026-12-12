@@ -253,11 +253,13 @@ const NO_PUSH: {
   pushed: false
   refusedStandaloneAccount: false
   refusedUnsupported: false
+  attempted: false
   declaredModels: readonly { providerId: string; modelId: string }[]
 } = {
   pushed: false,
   refusedStandaloneAccount: false,
   refusedUnsupported: false,
+  attempted: false,
   declaredModels: []
 }
 
@@ -279,6 +281,8 @@ export async function pushZcodeAccountConfig(
   pushed: boolean
   refusedStandaloneAccount: boolean
   refusedUnsupported: boolean
+  /** The request reached the wire; false means there was nothing to push (no table/rules/key). */
+  attempted: boolean
   declaredModels: readonly { providerId: string; modelId: string }[]
 }> {
   if (!table) {
@@ -308,6 +312,7 @@ export async function pushZcodeAccountConfig(
       pushed: true,
       refusedStandaloneAccount: false,
       refusedUnsupported: false,
+      attempted: true,
       declaredModels
     }
   } catch (error) {
@@ -316,6 +321,7 @@ export async function pushZcodeAccountConfig(
         pushed: false,
         refusedStandaloneAccount: true,
         refusedUnsupported: false,
+        attempted: true,
         declaredModels
       }
     }
@@ -324,6 +330,7 @@ export async function pushZcodeAccountConfig(
         pushed: false,
         refusedStandaloneAccount: false,
         refusedUnsupported: true,
+        attempted: true,
         declaredModels
       }
     }
@@ -332,6 +339,7 @@ export async function pushZcodeAccountConfig(
       pushed: false,
       refusedStandaloneAccount: false,
       refusedUnsupported: false,
+      attempted: true,
       declaredModels
     }
   }

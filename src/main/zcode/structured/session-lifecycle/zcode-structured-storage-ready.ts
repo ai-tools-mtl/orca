@@ -25,6 +25,7 @@ export async function awaitStorageReady(
     pushed: false,
     refusedStandaloneAccount: false,
     refusedUnsupported: false,
+    attempted: false,
     declaredModels: []
   }
   for (;;) {
