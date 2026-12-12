@@ -252,8 +252,11 @@ export class ZcodeStructuredOptions {
     }
   }
 
-  /** The level a switch carries: the target's own default, else a level the target lists, else its lowest. */
-  private levelForSwitch(modelId: string): string {
+  /** The level a switch carries: the target's own default, else a level the target lists, else
+   *  none at all. A global thought level is never carried onto a model that does not list it —
+   *  the runtime refuses it (the SubQ Savant field case: "Reasoning effort \"low\" is not
+   *  supported by new-provider/subq-savant-latest"). */
+  private levelForSwitch(modelId: string): string | undefined {
     const declared = this.models.find((entry) => entry.id === modelId)
     // A carried-over level must be one the target lists — the chat's current model's default
     // may name a level the target does not offer, and the switch would be refused or stored wrong.
@@ -262,9 +265,7 @@ export class ZcodeStructuredOptions {
     return (
       declared?.defaultLevel ??
       listed(this.effortOf(this.currentModelId)) ??
-      declared?.reasoningLevels[0]?.value ??
-      this.thoughtLevels[0]?.value ??
-      'low'
+      declared?.reasoningLevels[0]?.value
     )
   }
 
@@ -316,15 +317,16 @@ export class ZcodeStructuredOptions {
             providerId: model.providerId,
             modelId: model.modelId,
             // Models whose menu demands a level (GLM-5.3-Flash) refuse a bare switch; the
-            // follow-up effort write carries the person's real pick.
-            options: { reasoningLevel: level }
+            // follow-up effort write carries the person's real pick. A model that lists no
+            // levels gets the bare switch — never a global thought level it would refuse.
+            ...(level ? { options: { reasoningLevel: level } } : {})
           },
           persistAsWorkspaceLastUsed: false
         },
         { timeoutMs }
       )
       this.currentModelId = value
-      this.selectedEffort = { modelId: value, level }
+      this.selectedEffort = level ? { modelId: value, level } : null
       return { model: value }
     }
     if (key === 'effort') {
