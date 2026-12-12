@@ -327,7 +327,10 @@ export class ZcodeStructuredSessionAdapter implements StructuredAgentSessionAdap
     this.acquisitions.acknowledgeSessionRelease(sessionId)
   }
 
-  closeAll = (): Promise<void> => this.acquisitions.closeAll()
+  closeAll = (): Promise<void> => {
+    this.crashCoordinator.closeAll()
+    return this.acquisitions.closeAll()
+  }
 
   forceClose = (sessionId: string, reason: string): Promise<void> =>
     this.acquisitions.forceClose(sessionId, reason)

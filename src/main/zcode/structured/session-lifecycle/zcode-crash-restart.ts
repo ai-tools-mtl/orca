@@ -9,13 +9,15 @@ import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-sessi
 // a restart (each of crashes 1-3 schedules one), the window counts ATTEMPTS — scheduled
 // restart slots — not successes (a failed attempt never frees its slot), and a crash DURING
 // a restart attempt records as a crash in the same window and re-consults the bound
-// (A-R9-2). The one waived re-consult is the recorded sticky admission refusal (WINDOWS
-// id 25): its session row stays deleted so the stale-session guard refuses it — the host's
-// send-path re-open owns that recovery, not this machine. A requested close never restarts
-// — this machine is consulted only from the
-// unexpected-exit arm, and close() seals it for good. The module owns no I/O: the re-launch
-// work is the callback the caller schedules; every wait here is one deferred timeout that is
-// cleared or fires once (never a repeating timer).
+// (A-R9-2). A refused re-acquire (agent_session_ownership_unknown while the dead owner's
+// probe stays indeterminate) is the deferred recovery's own bound, never a window slot: it
+// waits at the policy cadence through the chat's own acquire, and when every try is refused
+// the coordinator seals the machine, removes its window and delivers exactly one coded ended
+// event naming the refusal. A requested close never restarts — this machine is consulted only
+// from the unexpected-exit arm, and close() (with the coordinator's closeAll at host
+// shutdown) seals it for good. The module owns no I/O: the re-launch work is the callback
+// the caller schedules; every wait here is one deferred timeout that is cleared or fires once
+// (never a repeating timer).
 
 /** The reference supervision semantics (ZCODE-ACP-INVENTORY.md section 1, Supervise row): the
  *  window is 3 crashes per 60 s with a sliding reset; the back-off starts at 1 s and doubles. */
@@ -176,10 +178,12 @@ export type ZcodeCrashExitFacts = {
 
 export type ZcodeCrashRestartCoordinator = {
   /** The unexpected-exit arm's consult: true when the restart path owns the aftermath
-   *  (including the coded ended delivery once the window exhausts). */
+   *  (including the coded ended delivery once the window exhausts or recovery abandons). */
   onUnexpectedExit(facts: ZcodeCrashExitFacts): boolean
   /** A requested close or disposal: the session's window seals, pending waits clear. */
   closeSession(sessionId: string): void
+  /** The host's close-all (app shutdown): every window seals, pending waits clear. */
+  closeAll(): void
 }
 
 const coordinators = new WeakMap<object, ZcodeCrashRestartCoordinator>()

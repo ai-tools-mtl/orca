@@ -7,12 +7,21 @@ import {
   type ZcodeCrashExitFacts,
   type ZcodeCrashRestartCoordinator
 } from './zcode-crash-restart'
+import {
+  ZCODE_OWNERSHIP_RECOVERY_POLICY,
+  ZcodeOwnershipRecoveryExhaustedError,
+  isZcodeOwnershipRefusal,
+  recoverZcodeOwnership
+} from './zcode-ownership-recovery'
 
 // The crash-window coordinator's construction (D-16): the per-chat window machine, the
 // re-launch through the chat's own acquire path and the bounded attempt loop the child exit
 // arm consults. Split from the session adapter to hold the exit-arm contract — the consult
 // guard, the A-R9-2 attempt counting and the admission-boundary retry — in one focused
-// module the adapter registers under the shared deps object.
+// module the adapter registers under the shared deps object. An ownership refusal after the
+// provider died waits out the indeterminate probe on the deferred recovery's own cadence and
+// never consumes a window slot; when every try is refused the chat gets exactly one coded
+// ended event instead of silently accepting input.
 
 export function createZcodeCrashRestartCoordinator(input: {
   deps: ZcodeStructuredSessionAdapterDeps
@@ -38,7 +47,8 @@ export function createZcodeCrashRestartCoordinator(input: {
   }
   const relaunch = async (
     sessionId: string,
-    previousSession: ZcodeStructuredSession
+    previousSession: ZcodeStructuredSession,
+    machine: ZcodeCrashWindow
   ): Promise<void> => {
     const injected = deps.crashRestart?.relaunch
     if (injected) {
@@ -55,30 +65,38 @@ export function createZcodeCrashRestartCoordinator(input: {
     // The delete is undone on the failure path below for every mode the A-R9-2 re-consult owns.
     sessions.delete(sessionId)
     acquisitions.acknowledgeSessionRelease(sessionId)
-    // The old claim's release crosses to the spawn admission asynchronously; a re-acquire
-    // that outraces it reads agent_session_ownership_unknown — a bounded retry wins the
-    // race (wired-verified) without ever counting an admission race as a crash attempt.
-    for (let tryCount = 0; ; tryCount += 1) {
-      try {
+    // An ownership refusal is the spawn admission's admission race after the provider died:
+    // the deferred recovery re-runs this same acquire and never consumes a crash-window slot.
+    const outcome = await recoverZcodeOwnership({
+      policy: ZCODE_OWNERSHIP_RECOVERY_POLICY,
+      run: async () => {
         await acquisitions.acquire(acquire)
-        return
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        const ownershipRefusal = message.includes('agent_session_ownership_unknown')
-        if (tryCount >= 2 || !ownershipRefusal) {
-          // WINDOWS id 25: the sticky ownership refusal stays waived — its row stays deleted
-          // so the stale-session guard keeps refusing re-consults (no over-count, no infinite
-          // restart; the host's send-path re-open owns that recovery). Any other acquire
-          // failure re-opens the row the relaunch deleted: the re-entrant consult passes the
-          // guard, the attempt's crash records in the same window (A-R9-2) and the window's
-          // bound still ends it.
-          if (!ownershipRefusal) {
-            sessions.set(sessionId, previousSession)
+      },
+      isOwnershipRefusal: isZcodeOwnershipRefusal,
+      isCancelled: () => machine.isSealed() || acquire.signal?.aborted === true,
+      onRetry: ({ tryNumber, attempts, delayMs, error }) => {
+        logger?.warn(
+          `zcode chat ${sessionId}: ownership recovery retry ${tryNumber} of ${attempts} in ${delayMs}ms`,
+          {
+            scope: 'zcode-crash-restart',
+            sessionId,
+            tryNumber,
+            attempts,
+            delayMs,
+            reason: error.message
           }
-          throw error
-        }
-        await new Promise((resolveWait) => setTimeout(resolveWait, 1500))
+        )
       }
+    })
+    if (outcome.state === 'failed') {
+      // Any other acquire failure re-opens the row the relaunch deleted: the re-entrant consult
+      // passes the guard, the attempt's crash records in the same window (A-R9-2) and the
+      // window's bound still ends it.
+      sessions.set(sessionId, previousSession)
+      throw outcome.error
+    }
+    if (outcome.state === 'exhausted') {
+      throw new ZcodeOwnershipRecoveryExhaustedError(outcome.tries, outcome.waitedMs, outcome.error)
     }
   }
   const attempt = (facts: ZcodeCrashExitFacts): boolean => {
@@ -109,7 +127,7 @@ export function createZcodeCrashRestartCoordinator(input: {
         `zcode chat ${facts.sessionId}: restarting crashed runtime (attempt ${restarts} of ${policy.maxRestarts})`,
         { scope: 'zcode-crash-restart', sessionId: facts.sessionId, attempt: restarts }
       )
-      void relaunch(facts.sessionId, facts.previousSession).then(
+      void relaunch(facts.sessionId, facts.previousSession, machine).then(
         () => machine.noteCleanRun(),
         (error: unknown) => {
           const failure = error instanceof Error ? error : new Error(String(error))
@@ -119,11 +137,17 @@ export function createZcodeCrashRestartCoordinator(input: {
             attempt: restarts,
             reason: failure.message
           })
-          // A crash during a restart attempt counts in the same window (A-R9-2): the window
-          // counts attempts, not successes — the attempt's failure re-consults the machine.
-          // The relaunch re-opened the session row for this failure, so the consult passes
-          // the stale-session guard; the sticky ownership refusal is the WINDOWS id 25
-          // waiver — its consult is refused and the host's send-path re-open owns recovery.
+          // The exit arm already returned restartHandled, so this branch owns the exactly-once
+          // coded ended delivery when every ownership try was refused.
+          if (failure instanceof ZcodeOwnershipRecoveryExhaustedError) {
+            machine.close()
+            windows.delete(facts.sessionId)
+            facts.deliverEnded(`restart abandoned: ${failure.message}`)
+            return
+          }
+          // A non-ownership relaunch failure is a crash during a restart attempt: it counts in
+          // the same window (A-R9-2). The relaunch re-opened the session row for this failure,
+          // so the re-consult passes the stale-session guard.
           attempt({ ...facts, error: failure })
         }
       )
@@ -145,6 +169,12 @@ export function createZcodeCrashRestartCoordinator(input: {
     closeSession: (sessionId) => {
       windows.get(sessionId)?.close()
       windows.delete(sessionId)
+    },
+    closeAll: () => {
+      for (const machine of windows.values()) {
+        machine.close()
+      }
+      windows.clear()
     }
   }
 }
