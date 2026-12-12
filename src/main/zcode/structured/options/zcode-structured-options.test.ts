@@ -30,13 +30,8 @@ describe('ZcodeStructuredOptions model switch', () => {
     )
     const sent: Sent[] = []
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the options write reads only request(); the recording connection answers every request.
-    await options.write(
-      recordingConnection(sent) as never,
-      'sess',
-      'model',
-      'new-provider/subq-savant-latest',
-      null
-    )
+    const connection = recordingConnection(sent) as never
+    await options.write(connection, 'sess', 'model', 'new-provider/subq-savant-latest', null)
     const setModel = sent.find((entry) => entry.method === 'session/setModel')
     expect(setModel?.params).toMatchObject({
       model: {
@@ -55,13 +50,8 @@ describe('ZcodeStructuredOptions model switch', () => {
     })
     const sent: Sent[] = []
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: same recording connection as above.
-    await options.write(
-      recordingConnection(sent) as never,
-      'sess',
-      'model',
-      'new-provider/subq-savant-latest',
-      null
-    )
+    const connection = recordingConnection(sent) as never
+    await options.write(connection, 'sess', 'model', 'new-provider/subq-savant-latest', null)
     const setModel = sent.find((entry) => entry.method === 'session/setModel')
     if (!setModel) {
       throw new Error('the switch sent no setModel')
@@ -69,6 +59,7 @@ describe('ZcodeStructuredOptions model switch', () => {
     expect(setModel.params).toMatchObject({
       model: { providerId: 'new-provider', modelId: 'subq-savant-latest' }
     })
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the recorded wire params are this test's own JSON shape.
     const params = setModel.params as { model?: { options?: unknown } }
     expect(params.model?.options).toBeUndefined()
   })

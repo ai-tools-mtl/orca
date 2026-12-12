@@ -15,7 +15,7 @@ import { linkedSkillsSection } from '../../../native-chat/native-chat-skill-root
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import { zcodeBotMcpServers } from '../../../bots/bot-tools-zcode'
 import { zcodeStructuredLaunchArgs } from './zcode-structured-launch-args'
-import { zcodeDesktopEnvKeys } from './zcode-child-environment'
+import { withZcodeNativeProxyEnv, zcodeDesktopEnvKeys } from './zcode-child-environment'
 import {
   readBundledZcodeAppVersion,
   zcodeBundledLaunch,
@@ -172,7 +172,7 @@ export function zcodeStructuredLaunchPart(
     const model = parseZcodeModelOption(record.options?.model ?? '')
     // The session tools' additions (relay token, loopback NO_PROXY) are launch-provided: the
     // inherited-delete list is computed over the final launch env so their names stay off it.
-    const finalEnv = withSessionMcpToolsEnv({ ...environment }, tools)
+    const finalEnv = withZcodeNativeProxyEnv(withSessionMcpToolsEnv({ ...environment }, tools))
     const desktopEnvKeys = zcodeDesktopEnvKeys(environment, { ...providerEnv, ...finalEnv })
     const env = { ...finalEnv }
     for (const key of desktopEnvKeys) {

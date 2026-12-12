@@ -1,6 +1,7 @@
 import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
 import type { StructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
 import { readRecord } from '../catalog/zcode-model-catalog-rows'
+import { ZCODE_MODEL_RESPONSE_BOUND_MS, ZcodeResponseWatchdog } from './zcode-response-watchdog'
 import type { ZcodeStructuredLane } from './zcode-structured-lane'
 import {
   ZCODE_SUBAGENT_ROSTER_METHOD,
@@ -26,7 +27,8 @@ export const ZCODE_STALL_TOOL_ACTIVE_MS = 30 * 60_000
  *  applies it inline at its construction site and the drive cites it over its compressed own. */
 export const ZCODE_STALL_BOUNDS = {
   idleBoundMs: ZCODE_STALL_IDLE_MS,
-  toolActiveBoundMs: ZCODE_STALL_TOOL_ACTIVE_MS
+  toolActiveBoundMs: ZCODE_STALL_TOOL_ACTIVE_MS,
+  responseBoundMs: ZCODE_MODEL_RESPONSE_BOUND_MS
 }
 
 /** The fire-path roster read's bound when the host passes no requestTimeoutMs (the connection's
@@ -34,7 +36,7 @@ export const ZCODE_STALL_BOUNDS = {
  *  is a wedged child — a timed-out read exempts nothing and the coded stall delivers. */
 export const ZCODE_ROSTER_READ_BOUND_MS = 30_000
 
-export type ZcodeStallArm = 'idle-stall' | 'tool-active-stall'
+export type ZcodeStallArm = 'idle-stall' | 'tool-active-stall' | 'no-response'
 
 export type ZcodeStallEnding = {
   arm: ZcodeStallArm
@@ -45,6 +47,7 @@ export type ZcodeStallEnding = {
 export type ZcodeStallWatchdogDeps = {
   idleBoundMs: number
   toolActiveBoundMs: number
+  responseBoundMs: number
   now: () => number
   readLiveRoster: () => Promise<readonly ZcodeSubagentRunningRow[] | null>
   /** The ending delivery through the session's existing turn path; true when the turn ended. */
@@ -56,7 +59,7 @@ export type ZcodeStallWatchdogDeps = {
  *  id and connection. The bounds arrive from the call site — the session applies the real
  *  constants inline at its construction site; there is no adapter-deps seam. */
 export type ZcodeSessionStallWiring = {
-  bounds: { idleBoundMs: number; toolActiveBoundMs: number }
+  bounds: { idleBoundMs: number; toolActiveBoundMs: number; responseBoundMs: number }
   now: () => number
   lane: () => ZcodeStructuredLane | null
   providerSessionId: () => string | null
@@ -82,6 +85,7 @@ export function createZcodeSessionStallWatchdog(
   return new ZcodeStallWatchdog({
     idleBoundMs: wiring.bounds.idleBoundMs,
     toolActiveBoundMs: wiring.bounds.toolActiveBoundMs,
+    responseBoundMs: wiring.bounds.responseBoundMs,
     now: wiring.now,
     readLiveRoster: async () => {
       const sessionId = wiring.providerSessionId()
@@ -138,14 +142,27 @@ export class ZcodeStallWatchdog {
   private timer: ReturnType<typeof setTimeout> | null = null
   /** Bumped on every schedule and clear: a fire whose epoch moved on is stale and aborts. */
   private epoch = 0
+  /** The provider-request arm; composed here so both arms share one ending path. */
+  private readonly response: ZcodeResponseWatchdog
 
   constructor(deps: ZcodeStallWatchdogDeps) {
     this.deps = deps
+    this.response = new ZcodeResponseWatchdog({
+      boundMs: deps.responseBoundMs,
+      isOpen: () => this.armed && !this.disposed,
+      turnKey: () => this.armedKey,
+      endTurn: (ending) => {
+        // The no-response ending is this turn's terminal: disarm the stall arm before delivering.
+        this.terminal()
+        return deps.endTurn(ending)
+      },
+      log: deps.log
+    })
   }
 
   /** Armed timers right now — always zero after a terminal, the session end or dispose (T-08-12). */
   get pendingTimers(): number {
-    return this.timer === null ? 0 : 1
+    return (this.timer === null ? 0 : 1) + this.response.pendingTimers
   }
 
   /** Feeds one translated batch: turn openings arm, terminals clear, and text deltas, activity
@@ -199,10 +216,22 @@ export class ZcodeStallWatchdog {
     }
   }
 
+  /** One session event with its translated batch: the stall arm sees the batch and the
+   *  provider-request arm reads the same frame stream (request starts, retries, output). */
+  observeSessionEvent(
+    type: string,
+    payload: unknown,
+    events: readonly ProviderTimelineEvent[]
+  ): void {
+    this.observe(events)
+    this.response.observeSessionEvent(type, payload, events)
+  }
+
   /** Teardown: the session end and the requested close both land here; nothing survives. */
   dispose(): void {
     this.disposed = true
     this.terminal()
+    this.response.dispose()
   }
 
   private open(turnKey: string | null): void {
@@ -212,6 +241,7 @@ export class ZcodeStallWatchdog {
     this.armedKey = turnKey
     this.armed = true
     this.openCards.clear()
+    this.response.noteTurnOpened()
     this.progressAt = this.deps.now()
     this.schedule(false)
   }
@@ -220,6 +250,7 @@ export class ZcodeStallWatchdog {
     if (!this.armed || this.disposed) {
       return
     }
+    this.response.noteProgress()
     this.progressAt = this.deps.now()
     this.schedule(false)
   }
@@ -229,6 +260,7 @@ export class ZcodeStallWatchdog {
     this.armedKey = null
     this.openCards.clear()
     this.clearTimer()
+    this.response.noteTerminal()
   }
 
   /** One deferred timeout: the remaining bound from the last progress, or a fresh full bound for
@@ -256,6 +288,8 @@ export class ZcodeStallWatchdog {
     }
   }
 
+  /** A provider request that produced nothing for the bound ends the turn with its own coded
+   *  failure — never the idle-stall wording, which names a different condition. */
   private async fire(epoch: number): Promise<void> {
     if (!this.armed || this.disposed || epoch !== this.epoch) {
       return
