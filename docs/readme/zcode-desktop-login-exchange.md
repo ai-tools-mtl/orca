@@ -8,38 +8,29 @@ existing `zcode-api-key` (it never creates one), exchanges it at `api.z.ai` for 
 signing token, and answers the zcode runtime's credential asks with that token. The token lives
 in Orca's main-process memory only and is refreshed before it expires.
 
-## It ships off
+## It runs by default
 
-The capability is gated by one optional settings key, `zcodeDesktopLoginExchangeEnabled`
-(`GlobalSettings`). It is absent by default, and **absent means off**: with the key unset the
-exchange code is never wired and never constructed, and no request reaches `api.z.ai` — the chat
-behaves exactly as it does without this feature. There is no environment-variable override; the
-settings key is the only way to turn the exchange on.
+The exchange is the plan credential (zcode-acp parity): with a Desktop login recognized on the
+machine, Orca mints the token, the account push declares the plan provider, and the runtime's
+header asks are answered with the token. One optional settings key,
+`zcodeDesktopLoginExchangeEnabled` (`GlobalSettings`), turns it **off** when set to exactly
+`false`; absent or `true` keeps it on. There is no environment-variable override.
 
-## Desktop login versus a saved plan key
+## Credential order
 
-With the switch off (the default), a recognized Desktop login owns the signing: the runtime signs
-turns with its own ZCode sign-in and Orca serves no chat credential. A plan key saved for the
-status-bar usage meters stays exactly that — a usage key; it is not served as the chat's signing
-credential. (This matters because a valid z.ai API key can query usage yet cannot sign
-coding-plan requests — serving it answered turns with "[1113] insufficient balance or no
-resource package".) A stored key is a plain `zai-api` credential: it may serve plain zai-api
-models, but it never signs coding-plan requests — the plan needs the runtime's own Desktop login,
-the ZCode v2 credential or the exchange token. No legacy plan typing of the stored key is kept.
+1. the Desktop-login exchange — recognize the Desktop sign-in, locate the account's
+   `zcode-api-key`, exchange it, and return the issued token (a plan-typed credential);
+2. the ZCode v2 credential (a plan-typed credential for its own account provider);
+3. the stored Orca plan key (`AI Provider Accounts`) — a plain `zai-api` credential, never a
+   plan credential;
+4. no credential at all.
 
-## How to enable it
-
-Set `zcodeDesktopLoginExchangeEnabled: true` in Orca's settings store. Credential resolution then
-tries, in order:
-
-1. the stored Orca plan key (`AI Provider Accounts`), as today;
-2. the ZCode v2 credential, as today;
-3. the Desktop-login exchange — recognize the Desktop sign-in, locate the account's
-   `zcode-api-key`, exchange it, and return the issued token;
-4. no credential at all, as today.
-
-Stored keys keep priority: a saved plan key or a v2 credential always wins, and the exchange arm
-is only reached when neither resolves.
+A plan key saved for the status-bar usage meters stays exactly that — a usage key; it is not
+served as the chat's signing credential. (This matters because a valid z.ai API key can query
+usage yet cannot sign coding-plan requests — serving it answered turns with "[1113] insufficient
+balance or no resource package".) Turning the exchange off leaves steps 2–4: the plan provider is
+then not host-materialized, the plan rows are display-only, and plain-provider models keep
+working.
 
 ## Risk
 
