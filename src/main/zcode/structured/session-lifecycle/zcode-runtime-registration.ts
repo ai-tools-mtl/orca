@@ -52,6 +52,37 @@ export function createZcodeAdapter(
         site: deps.resolveZcodeChatPlanSite?.(),
         exchangeEnabled: deps.resolveZcodeDesktopLoginExchangeEnabled?.() === true
       }),
+    // The runtime host owns the picker catalog (the same listing the picker reads); its entries
+    // carry the per-model effort menus the live registry facts can omit (SubQ Savant's 'enabled').
+    resolveModelEfforts: async (workspacePath) => {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the runtime host's own catalog service (runtime-structured-agent-host.ts) is not part of the narrow host interface.
+      const runtimeHost = host() as unknown as {
+        structuredAgentModelCatalog?: () => Promise<{
+          read: (input: {
+            agent: string
+            workspacePath: string
+            waitForListing: boolean
+            progress: boolean
+          }) => Promise<{
+            models?: readonly {
+              id: string
+              efforts?: readonly { value: string; label: string }[]
+            }[]
+          }>
+        } | null>
+      } | null
+      const catalog = await runtimeHost?.structuredAgentModelCatalog?.()
+      if (!catalog) {
+        return new Map()
+      }
+      const listing = await catalog.read({
+        agent: 'zcode',
+        workspacePath,
+        waitForListing: false,
+        progress: false
+      })
+      return new Map((listing.models ?? []).map((model) => [model.id, model.efforts ?? []]))
+    },
     // The chat-open resolve rides the outcome form so a coded exchange refusal threads to the
     // session's one say-so row; naming and forks keep the silent wrapper above.
     resolveChatCredentialOutcome: () =>

@@ -127,6 +127,9 @@ export type ZcodeStructuredSessionDeps = {
   /** The account provider ids this session's push entitles; their asks never fall back to
    *  another family's key. */
   entitledProviderIds?: readonly string[]
+  /** The picker catalog's per-model effort menus, read at open (after the picker has listed
+   *  them); a model whose live registry facts carry no levels keeps its menu from here. */
+  resolveModelEfforts?: () => Promise<ReadonlyMap<string, { value: string; label: string }[]>>
   /** The Desktop-login exchange's coded refusal when this start's resolve failed there; the
    *  open captures it once credentials are null and its one say-so row publishes through the
    *  armed sieve. Reason names only — never credential material. */
@@ -158,6 +161,11 @@ export type ZcodeStructuredSessionAdapterDeps = {
   /** The chat-open resolve's outcome form: carries the coded exchange refusal beside the
    *  credentials so the session can say so once. Naming and fork paths keep the silent wrapper. */
   resolveChatCredentialOutcome?: () => Promise<ZcodeChatCredentialOutcome>
+  /** The picker catalog's per-model effort menus (the probe's own listing), so a model whose
+   *  live registry facts carry no levels still gets its switch level. */
+  resolveModelEfforts?: (
+    workspacePath: string
+  ) => Promise<ReadonlyMap<string, { value: string; label: string }[]>>
   readProcessStartTime?: (pid: number) => Promise<number | null>
   mintLinkId?: () => string
   mintAcquisitionGeneration?: () => string
