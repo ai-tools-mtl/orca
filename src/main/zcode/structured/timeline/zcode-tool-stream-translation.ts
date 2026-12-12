@@ -80,11 +80,26 @@ export function zcodeModelStreamingEvents(
       providerSessionId
     )
   }
+  const join = { thread: providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
+  // The runtime signals a provider/model stream error here (no delta) and may retry the request;
+  // surface it once per turn instead of leaving the row silent until a terminal event.
+  if (kind === 'error') {
+    return [
+      {
+        type: 'item.open',
+        item: `${turnKey ?? providerSessionId}:stream-error`,
+        body: {
+          kind: 'status',
+          text: 'ZCode reported a model stream error; it may retry the provider request.'
+        },
+        join
+      }
+    ]
+  }
   const delta = readString(record?.delta)
   if (!delta) {
     return []
   }
-  const join = { thread: providerSessionId, ...(turnKey ? { turn: turnKey } : {}) }
   if (kind === 'text_delta') {
     return [
       {
