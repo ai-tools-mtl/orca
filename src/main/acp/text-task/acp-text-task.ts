@@ -139,9 +139,7 @@ export class AcpTextTasks {
         return null
       }
       cwd = await mkdtemp(join(tmpdir(), 'orca-chat-name-'))
-      if (spec.agent === 'grok') {
-        cwd = await realpath(cwd)
-      }
+      cwd = spec.agent === 'grok' ? await realpath(cwd) : cwd
       checkCurrent()
       const failed = new AbortController()
       const taskSignal = AbortSignal.any([signal, failed.signal])

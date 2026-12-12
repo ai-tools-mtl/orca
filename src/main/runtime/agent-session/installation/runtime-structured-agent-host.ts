@@ -146,9 +146,8 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
 
   private buildAutomaticSwitchRuntime() {
     const settings = (): AccountSwitchSettings => this.requireStore().getSettings()
-    let agyHost =
-      process.platform !== 'linux' ||
-      !(process.env.WSL_DISTRO_NAME?.trim() || process.env.WSL_INTEROP?.trim())
+    const wslHost = process.env.WSL_DISTRO_NAME?.trim() || process.env.WSL_INTEROP?.trim()
+    let agyHost = process.platform !== 'linux' || !wslHost
     const agyHostReady =
       process.platform === 'linux' && agyHost
         ? isWslGuestProcessAsync().then((wsl) => (agyHost = !wsl))
