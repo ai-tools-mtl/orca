@@ -168,7 +168,7 @@ export class ZcodeStructuredSession {
         }
         const events = lane.translator.sessionEvent(type, record?.payload, this.deps.now())
         lane.apply(events)
-        this.stallWatchdog.observe(events)
+        this.stallWatchdog.observeSessionEvent(type, record?.payload, events)
         this.armNoDeltaReply(lane, type, events)
         return
       }

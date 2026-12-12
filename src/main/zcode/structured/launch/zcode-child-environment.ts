@@ -1,5 +1,7 @@
 import {
   buildConfiguredProxyEnv,
+  getProxyBypassRulesFromEnvironment,
+  getProxyUrlFromEnvironment,
   PROXY_ENVIRONMENT_KEYS
 } from '../../../../shared/network/network-proxy'
 import { readNetworkProxySettings } from '../../../browser/network/execution-routes/browser-network-proxy-settings-source'
@@ -68,44 +70,84 @@ export const ZCODE_CHILD_LAUNCH_PROVIDED_ENV_KEYS: readonly string[] = [
 export const ZCODE_CHILD_PROXY_ENV_KEYS = PROXY_ENVIRONMENT_KEYS
 
 /**
+ * ZCode's own proxy keys: its model requests read these, NOT the standard trio (verified
+ * 2026-12-12: the SubQ provider hung with HTTP(S)_PROXY set and answered once
+ * ZCODE_HTTP_PROXY was present). The settings overlay produces only the standard names, so the
+ * allowlist translates them.
+ */
+export const ZCODE_CHILD_NATIVE_PROXY_ENV_KEYS = ['ZCODE_HTTP_PROXY', 'ZCODE_NO_PROXY'] as const
+
+/**
  * The D-15 exception's names: only the proxy forms the Orca settings key produces
- * (`buildConfiguredProxyEnv`), empty when no proxy is configured — never an ambient
- * passthrough (T-08-05: the exception cannot widen into one because it derives from
- * settings alone).
+ * (`buildConfiguredProxyEnv`), plus the runtime's own keys the allowlist derives from them,
+ * empty when no proxy is configured — never an ambient passthrough (T-08-05: the exception
+ * cannot widen into one because it derives from settings alone).
  */
 export function zcodeConfiguredProxyEnvNames(
   settings: Parameters<typeof buildConfiguredProxyEnv>[0] = readNetworkProxySettings()
 ): string[] {
-  return Object.keys(buildConfiguredProxyEnv(settings))
+  const names = Object.keys(buildConfiguredProxyEnv(settings))
+  return names.length > 0 ? [...names, ...ZCODE_CHILD_NATIVE_PROXY_ENV_KEYS] : []
 }
 
 /** The closed keep set a zcode child env is built from, per platform. */
-export function zcodeChildEnvKeepSet(platform: NodeJS.Platform = process.platform): Set<string> {
+export function zcodeChildEnvKeepSet(
+  platform: NodeJS.Platform = process.platform,
+  settings: Parameters<typeof buildConfiguredProxyEnv>[0] = readNetworkProxySettings()
+): Set<string> {
   return new Set([
     ...zcodeChildPlatformEnvKeys(platform),
     ...ZCODE_CHILD_LAUNCH_PROVIDED_ENV_KEYS,
-    ...zcodeConfiguredProxyEnvNames()
+    ...zcodeConfiguredProxyEnvNames(settings)
   ])
+}
+
+/**
+ * The configured proxy in the runtime's own keys: the launch environment carries the standard
+ * trio (the settings overlay), but the runtime's model requests read ZCODE_HTTP_PROXY. A proxy
+ * the user did not configure in Orca never reaches the child (the ambient shell's proxy stays
+ * out of the native keys).
+ */
+export function withZcodeNativeProxyEnv(
+  environment: Record<string, string>,
+  settings: Parameters<typeof buildConfiguredProxyEnv>[0] = readNetworkProxySettings()
+): Record<string, string> {
+  if (Object.keys(buildConfiguredProxyEnv(settings)).length === 0) {
+    return environment
+  }
+  const proxy = getProxyUrlFromEnvironment(environment)
+  if (!proxy.ok || !proxy.value) {
+    return environment
+  }
+  const next: Record<string, string> = { ...environment, ZCODE_HTTP_PROXY: proxy.value }
+  const bypass = getProxyBypassRulesFromEnvironment(environment)
+  if (bypass) {
+    next.ZCODE_NO_PROXY = bypass.replaceAll(';', ',')
+  }
+  return next
 }
 
 /**
  * The closed-allowlist env for a zcode child launch: the keep-set keys present in the
  * resolved agent environment, nothing else. Values ride from that environment — the
  * per-agent settings overlay (the configured proxy included) laid over the base — so the
- * one sanctioned crossing carries settings-derived values only.
+ * one sanctioned crossing carries settings-derived values only. The configured proxy is then
+ * translated into the runtime's own keys; reading them back from `allowed` keeps an unset
+ * proxy an unset proxy (the ambient passthrough stays scrubbed by construction).
  */
 export function zcodeChildAllowlistedEnv(
   environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  settings: Parameters<typeof buildConfiguredProxyEnv>[0] = readNetworkProxySettings()
 ): Record<string, string> {
-  const keep = zcodeChildEnvKeepSet(platform)
+  const keep = zcodeChildEnvKeepSet(platform, settings)
   const allowed: Record<string, string> = {}
   for (const [key, value] of Object.entries(environment)) {
     if (value !== undefined && keep.has(key)) {
       allowed[key] = value
     }
   }
-  return allowed
+  return withZcodeNativeProxyEnv(allowed, settings)
 }
 
 /**
