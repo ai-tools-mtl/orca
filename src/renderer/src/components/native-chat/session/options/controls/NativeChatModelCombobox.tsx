@@ -21,6 +21,10 @@ import {
 import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
 import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
 import { modelPickerSections } from '../../../../../../../shared/agent-session/options/model-catalog/legacy-agent-models'
+import {
+  MODEL_PROVIDER_GROUP_LABELS,
+  modelProviderGroups
+} from '../../../../../../../shared/agent-session/options/view/model-provider-groups'
 import { AgentPickerModelRow } from '../../../../agent/AgentPickerModelRow'
 import { AgentPickerLegacyModelsToggle } from '../../../../agent/AgentPickerLegacyModelsToggle'
 import { useLegacyModelsExpanded } from '../../../../agent/use-legacy-models-expanded'
@@ -88,6 +92,7 @@ export function NativeChatModelCombobox({
     expanded: legacyExpanded
   })
   const listedModelIds = useMemo(() => new Set(choices.map((choice) => choice.value)), [choices])
+  const modelGroups = modelProviderGroups(sections.rows)
   // A model the CLI already lists is pickable, whatever the list says it needs.
   const promptMatch = useMemo(
     () => resolveModelCliUpdatePrompt(cliUpdate, listedModelIds, query),
