@@ -58,3 +58,29 @@ export function contextUsageField(contextUsage: { used?: number; window?: number
     }
   }
 }
+
+/** The rows a state push carries, keeping the reasoning facts a richer previous row listed (the
+ *  SubQ Savant case: 'enabled' in the create reply, absent from the state push). */
+export function adoptAvailabilityRows(
+  previousRows: readonly ZcodeModelAvailability[],
+  available: unknown,
+  providerNames?: ReadonlyMap<string, string>
+): ZcodeModelAvailability[] {
+  const previous = new Map(previousRows.map((row) => [row.id, row]))
+  const entries = Array.isArray(available) ? available : []
+  return entries
+    .flatMap((entry) => readAvailabilityRow(entry, providerNames))
+    .map((row) => {
+      const richer = previous.get(row.id)
+      if (!richer || row.reasoningLevels.length > 0) {
+        return row
+      }
+      return {
+        ...row,
+        reasoningLevels: richer.reasoningLevels,
+        ...((row.defaultLevel ?? richer.defaultLevel)
+          ? { defaultLevel: row.defaultLevel ?? richer.defaultLevel }
+          : {})
+      }
+    })
+}

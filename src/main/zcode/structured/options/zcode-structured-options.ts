@@ -1,5 +1,5 @@
 import type { AgentSessionModelOption } from '../../../../shared/agent-session/options/model-catalog/agent-session-model-option'
-import { contextUsageField, readAvailabilityRow } from './zcode-options-wire-shapes'
+import { adoptAvailabilityRows, contextUsageField } from './zcode-options-wire-shapes'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
 import type { ZcodeStructuredSessionLiveOptions } from './zcode-live-options'
 import {
@@ -64,8 +64,7 @@ export class ZcodeStructuredOptions {
 
   /** The model registry snapshot a `state.updated` push carried. */
   adoptAvailability(available: unknown, current: unknown): void {
-    const entries = Array.isArray(available) ? available : []
-    this.models = entries.flatMap((entry) => readAvailabilityRow(entry, this.providerNames))
+    this.models = adoptAvailabilityRows(this.models, available, this.providerNames)
     // `state.updated` names the current model with a `ref` wrapper or directly (probe shape).
     const currentRecord = readRecord(current)
     const currentRef = readRecord(currentRecord?.ref)
