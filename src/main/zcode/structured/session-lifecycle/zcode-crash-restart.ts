@@ -10,14 +10,16 @@ import type { ZcodeStructuredSessionAdapterDeps } from './zcode-structured-sessi
 // restart slots — not successes (a failed attempt never frees its slot), and a crash DURING
 // a restart attempt records as a crash in the same window and re-consults the bound
 // (A-R9-2). A refused re-acquire (agent_session_ownership_unknown while the dead owner's
-// probe stays indeterminate) is the deferred recovery's own bound, never a window slot: it
-// waits at the policy cadence through the chat's own acquire, and when every try is refused
-// the coordinator seals the machine, removes its window and delivers exactly one coded ended
-// event naming the refusal. A requested close never restarts — this machine is consulted only
-// from the unexpected-exit arm, and close() (with the coordinator's closeAll at host
-// shutdown) seals it for good. The module owns no I/O: the re-launch work is the callback
-// the caller schedules; every wait here is one deferred timeout that is cleared or fires once
-// (never a repeating timer).
+// probe stays indeterminate) is the deferred recovery's own bound, never a window slot: its
+// tries are a bounded grace window, not a lease release — the adapter acquire cannot release
+// the host-held lease. When every try is refused the coordinator seals the machine, removes
+// its window and delivers exactly one coded ended event naming the refusal; that ending
+// settles the child and lease, and the next host send-path attach probes, releases,
+// re-reserves and reopens the chat. A requested close never restarts — this machine is
+// consulted only from the unexpected-exit arm, and close() (with the coordinator's closeAll
+// at host shutdown) seals it for good. The module owns no I/O: the re-launch work is the
+// callback the caller schedules; every wait here is one deferred timeout that is cleared or
+// fires once (never a repeating timer).
 
 /** The reference supervision semantics (ZCODE-ACP-INVENTORY.md section 1, Supervise row): the
  *  window is 3 crashes per 60 s with a sliding reset; the back-off starts at 1 s and doubles. */

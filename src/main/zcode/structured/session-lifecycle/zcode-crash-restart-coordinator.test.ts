@@ -147,4 +147,82 @@ describe('createZcodeCrashRestartCoordinator deferred ownership recovery', () =>
     expect(coordinator.onUnexpectedExit(facts)).toBe(false)
     expect(deliverEnded).toHaveBeenCalledTimes(1)
   })
+
+  it('cancels the deferred wait when the chat closes', async () => {
+    vi.useFakeTimers()
+    const sessionId = 'session-3'
+    const previousSession = fakeSession(sessionId)
+    const sessions = new Map([[sessionId, previousSession]])
+    const acquire = vi.fn(async () => {
+      throw new Error('agent_session_ownership_unknown')
+    })
+    const coordinator = createZcodeCrashRestartCoordinator({
+      deps: coordinatorDeps(),
+      sessions,
+      acquisitions: {
+        acquire,
+        acknowledgeSessionRelease: vi.fn(),
+        forceClose: vi.fn(async () => undefined),
+        retainFailedStart: vi.fn()
+      },
+      windows: new Map()
+    })
+    const deliverEnded = vi.fn()
+    const facts = {
+      sessionId,
+      previousSession,
+      error: new Error('runtime exited'),
+      deliverEnded
+    }
+
+    expect(coordinator.onUnexpectedExit(facts)).toBe(true)
+    await vi.advanceTimersByTimeAsync(CRASH_BACK_OFF_MS)
+    expect(acquire).toHaveBeenCalledTimes(1)
+
+    coordinator.closeSession(sessionId)
+    await vi.advanceTimersByTimeAsync(DEFERRED_WAIT_MS + 1)
+
+    expect(acquire).toHaveBeenCalledTimes(1)
+    expect(deliverEnded).not.toHaveBeenCalled()
+    expect(coordinator.onUnexpectedExit(facts)).toBe(false)
+  })
+
+  it('cancels the deferred wait when all adapters close', async () => {
+    vi.useFakeTimers()
+    const sessionId = 'session-4'
+    const previousSession = fakeSession(sessionId)
+    const sessions = new Map([[sessionId, previousSession]])
+    const acquire = vi.fn(async () => {
+      throw new Error('agent_session_ownership_unknown')
+    })
+    const coordinator = createZcodeCrashRestartCoordinator({
+      deps: coordinatorDeps(),
+      sessions,
+      acquisitions: {
+        acquire,
+        acknowledgeSessionRelease: vi.fn(),
+        forceClose: vi.fn(async () => undefined),
+        retainFailedStart: vi.fn()
+      },
+      windows: new Map()
+    })
+    const deliverEnded = vi.fn()
+    const facts = {
+      sessionId,
+      previousSession,
+      error: new Error('runtime exited'),
+      deliverEnded
+    }
+
+    expect(coordinator.onUnexpectedExit(facts)).toBe(true)
+    await vi.advanceTimersByTimeAsync(CRASH_BACK_OFF_MS)
+    expect(acquire).toHaveBeenCalledTimes(1)
+
+    coordinator.closeAll()
+    await vi.advanceTimersByTimeAsync(DEFERRED_WAIT_MS + 1)
+
+    expect(acquire).toHaveBeenCalledTimes(1)
+    expect(deliverEnded).not.toHaveBeenCalled()
+    expect(coordinator.onUnexpectedExit(facts)).toBe(false)
+  })
 })
