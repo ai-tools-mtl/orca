@@ -11,6 +11,18 @@ export type ZcodeCatalogModelRows = {
   providerNames?: ReadonlyMap<string, string>
 }
 
+/** The picker group a zcode provider belongs to: account rules, plain builtins, personal providers.
+ *  A personal provider carries a friendly name in the personal config; the plain builtins don't. */
+export function zcodeProviderGroup(
+  providerId: string,
+  providerNames?: ReadonlyMap<string, string>
+): 'coding-plan' | 'api' | 'personal' {
+  if (providerId.startsWith('account:')) {
+    return 'coding-plan'
+  }
+  return providerNames?.has(providerId) ? 'personal' : 'api'
+}
+
 /** The listing rows a snapshot's `settings.model.available` carries, with the account default marked. */
 export function readZcodeCatalogModelRows(
   available: unknown,
@@ -41,6 +53,7 @@ export function readZcodeCatalogModelRows(
         label: readString(record?.label) ?? modelId,
         ...(providerLabel ? { description: providerLabel } : {}),
         provider: providerLabel ?? providerId,
+        providerGroup: zcodeProviderGroup(providerId, declared.providerNames),
         isDefault: providerId === currentProvider && modelId === currentModel,
         ...(defaultLevel ? { declaredDefaultEffort: defaultLevel } : {}),
         efforts
@@ -57,6 +70,7 @@ export function readZcodeCatalogModelRows(
       id,
       label: declaredModel.modelId,
       provider: declared.providerNames?.get(declaredModel.providerId) ?? declaredModel.providerId,
+      providerGroup: 'coding-plan',
       isDefault: false,
       efforts: [...declared.fallbackLevels]
     })

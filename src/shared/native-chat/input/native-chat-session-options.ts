@@ -14,6 +14,8 @@ export type SessionOptionSelectChoice = {
   description?: string
   /** The provider the choice's model runs through, shown on its picker row. */
   provider?: string
+  /** Which picker group the choice belongs to; absent keeps the flat list (other agents). */
+  providerGroup?: 'coding-plan' | 'api' | 'personal'
   /** Folded under More models; a matching search still lists it. */
   legacy?: true
   /** Listed only by a matching search; never set on the current choice. */

@@ -1,4 +1,5 @@
 import { defaultFilter } from 'cmdk'
+import type { LaunchModelRow } from './AgentLaunchModelGroups'
 import { modelPickerSections } from '../../../../shared/agent-session/options/model-catalog/legacy-agent-models'
 import { nativeChatModelRowDetails } from '../../../../shared/native-chat/input/session-options/native-chat-model-row-details'
 import {
@@ -269,14 +270,7 @@ export function agentLaunchSetupModelRows(
   legacyExpanded: boolean,
   modelInArguments: boolean
 ) {
-  type Row = {
-    id: string
-    label: string
-    description?: string
-    provider?: string
-    legacy?: boolean
-    unlisted?: true
-  }
+  type Row = LaunchModelRow
   const sections = modelPickerSections({
     models,
     current: currentModel,

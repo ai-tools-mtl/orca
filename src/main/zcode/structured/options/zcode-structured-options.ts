@@ -1,8 +1,8 @@
-import type { AgentSessionModelOption } from '../../../../shared/agent-session/options/model-catalog/agent-session-model-option'
 import {
   adoptAvailabilityRows,
   contextUsageField,
-  zcodeLevelForSwitch
+  zcodeLevelForSwitch,
+  zcodeLiveModelOptions
 } from './zcode-options-wire-shapes'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
 import type { ZcodeStructuredSessionLiveOptions } from './zcode-live-options'
@@ -26,6 +26,8 @@ export type ZcodeModelAvailability = {
   label: string
   /** Every row names this: the backend's label, the personal config's name, else the provider id. */
   provider: string
+  /** The picker group: account plan rules, plain builtins, personal providers. */
+  providerGroup?: 'coding-plan' | 'api' | 'personal'
   contextWindow?: number
   reasoningLevels: { value: string; label: string }[]
   defaultLevel?: string
@@ -167,6 +169,7 @@ export class ZcodeStructuredOptions {
         id,
         label: declared.modelId,
         provider: this.providerNames.get(declared.providerId) ?? declared.providerId,
+        providerGroup: 'coding-plan',
         reasoningLevels: this.thoughtLevels
       })
     }
@@ -239,14 +242,7 @@ export class ZcodeStructuredOptions {
 
   /** Reads the session's options as the wire result. */
   live(contextUsage: { used?: number; window?: number } | null): ZcodeStructuredSessionLiveOptions {
-    const models: AgentSessionModelOption[] = this.models.map((model) => ({
-      id: model.id,
-      label: model.label,
-      provider: model.provider,
-      isDefault: false,
-      ...(model.defaultLevel ? { defaultEffort: model.defaultLevel } : {}),
-      efforts: model.reasoningLevels
-    }))
+    const models = zcodeLiveModelOptions(this.models)
     const permissionMode = this.collaborationModes.permissionMode
     return {
       models,

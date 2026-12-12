@@ -8,7 +8,6 @@ import {
 } from './agent-launch-setup-option-rows'
 import { useAgentLaunchSetupState, useDemandSetupModelEfforts } from './agent-launch-setup-state'
 import { useSetupModelHighlight } from './use-setup-model-highlight'
-import { AgentPickerLegacyModelsToggle } from './AgentPickerLegacyModelsToggle'
 import { useLegacyModelsExpanded } from './use-legacy-models-expanded'
 import { AgentLaunchInstallPrompt } from './AgentLaunchInstallPrompt'
 import { AgentLaunchSetupSearchInput } from './AgentLaunchSetupSearchInput'
@@ -344,18 +343,15 @@ export function AgentLaunchSetupPanel(props: AgentLaunchSetupPanelProps) {
                         onSelect={() => pickModel({ kind: 'choice', patch: {} })}
                       />
                     ) : null}
-                    {[
-                      ...modelRows.rows.map(renderModelRow),
-                      ...modelRows.legacyRows.map(renderModelRow),
-                      <AgentPickerLegacyModelsToggle
-                        key="legacy-toggle"
-                        total={modelRows.legacyCount}
-                        expanded={legacyExpanded}
-                        disabled={disabled}
-                        selection="palette"
-                        onToggle={toggleLegacy}
-                      />
-                    ]}
+                    <AgentLaunchModelGroups
+                      rows={modelRows.rows}
+                      legacyRows={modelRows.legacyRows}
+                      legacyCount={modelRows.legacyCount}
+                      legacyExpanded={legacyExpanded}
+                      disabled={disabled}
+                      onToggleLegacy={toggleLegacy}
+                      renderModelRow={renderModelRow}
+                    />
                   </>
                 )}
               </CommandGroup>
