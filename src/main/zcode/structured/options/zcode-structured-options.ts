@@ -1,5 +1,9 @@
 import type { AgentSessionModelOption } from '../../../../shared/agent-session/options/model-catalog/agent-session-model-option'
-import { adoptAvailabilityRows, contextUsageField } from './zcode-options-wire-shapes'
+import {
+  adoptAvailabilityRows,
+  contextUsageField,
+  zcodeLevelForSwitch
+} from './zcode-options-wire-shapes'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
 import type { ZcodeStructuredSessionLiveOptions } from './zcode-live-options'
 import {
@@ -37,6 +41,8 @@ export class ZcodeStructuredOptions {
   private collaborationModes = new ZcodeCollaborationModes()
   /** The level a completed write or the projection last accepted for the current model. */
   private selectedEffort: { modelId: string; level: string } | null = null
+  /** The picker catalog's per-model effort menus; live state pushes can omit them. */
+  private catalogEfforts: ReadonlyMap<string, { value: string; label: string }[]> = new Map()
   /** The armed Desktop-login mirror (the launch's builtin table; null until open passes it). */
   private mirrorTable: ZcodeBuiltinTableRead | null = null
   private mirrorCredentialsPresent = false
@@ -59,6 +65,12 @@ export class ZcodeStructuredOptions {
   /** The personal config's provider names, resolved once at open. */
   adoptProviderNames(names: ReadonlyMap<string, string>): void {
     this.providerNames = names
+    this.rebuildModels()
+  }
+
+  /** The picker catalog's effort menus: a row whose live facts carry no levels keeps its menu. */
+  adoptCatalogEfforts(efforts: ReadonlyMap<string, { value: string; label: string }[]>): void {
+    this.catalogEfforts = efforts
     this.rebuildModels()
   }
 
@@ -164,8 +176,12 @@ export class ZcodeStructuredOptions {
       if (this.plainScopeShadowed(model.id)) {
         continue
       }
+      const levels =
+        model.reasoningLevels.length > 0
+          ? model.reasoningLevels
+          : (this.catalogEfforts.get(model.id) ?? [])
       const existing = merged.get(model.id)
-      const richer = model.reasoningLevels.length > 0 ? model : (existing ?? model)
+      const richer = levels.length > 0 ? { ...model, reasoningLevels: levels } : (existing ?? model)
       merged.set(model.id, richer)
     }
     this.models = [...merged.values()]
@@ -251,23 +267,6 @@ export class ZcodeStructuredOptions {
     }
   }
 
-  /** The level a switch carries: the target's own default, else a level the target lists, else
-   *  none at all. A global thought level is never carried onto a model that does not list it —
-   *  the runtime refuses it (the SubQ Savant field case: "Reasoning effort \"low\" is not
-   *  supported by new-provider/subq-savant-latest"). */
-  private levelForSwitch(modelId: string): string | undefined {
-    const declared = this.models.find((entry) => entry.id === modelId)
-    // A carried-over level must be one the target lists — the chat's current model's default
-    // may name a level the target does not offer, and the switch would be refused or stored wrong.
-    const listed = (level: string | undefined): string | undefined =>
-      level && declared?.reasoningLevels.some((entry) => entry.value === level) ? level : undefined
-    return (
-      declared?.defaultLevel ??
-      listed(this.effortOf(this.currentModelId)) ??
-      declared?.reasoningLevels[0]?.value
-    )
-  }
-
   /**
    * The applied map a write of this saved record would return, without writing — the pick
    * reply's compiled options. Null when nothing applies (unparseable model, effort with no model).
@@ -307,7 +306,7 @@ export class ZcodeStructuredOptions {
           `zcode model options are provider/model pairs, not ${JSON.stringify(value)}`
         )
       }
-      const level = this.levelForSwitch(value)
+      const level = zcodeLevelForSwitch(this.models, value, this.effortOf(this.currentModelId))
       await connection.request(
         'session/setModel',
         {

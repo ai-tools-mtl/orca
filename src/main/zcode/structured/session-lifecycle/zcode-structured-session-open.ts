@@ -54,6 +54,10 @@ export async function openZcodeSession(
       ...(table ? readZcodeBuiltinProviderNames(table) : new Map<string, string>())
     ])
   )
+  const modelEfforts = await session.deps.resolveModelEfforts?.().catch(() => undefined)
+  if (modelEfforts) {
+    session.options.adoptCatalogEfforts(modelEfforts)
+  }
   // The Desktop-login exchange's coded refusal joins the same pending capture (credentials
   // resolved null through the outcome form): one say-so row publishes once the lane exists,
   // reason names only — no credential material rides the capture, the log or the row.

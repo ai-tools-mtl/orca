@@ -84,3 +84,20 @@ export function adoptAvailabilityRows(
       }
     })
 }
+
+/** The level a switch carries: the target's own default, else a level the target lists, else
+ *  none at all. A global thought level is never carried onto a model that does not list it —
+ *  the runtime refuses it (the SubQ Savant field case). */
+export function zcodeLevelForSwitch(
+  models: readonly ZcodeModelAvailability[],
+  targetId: string,
+  currentDefaultLevel: string | undefined
+): string | undefined {
+  const target = models.find((entry) => entry.id === targetId)
+  const listed =
+    currentDefaultLevel &&
+    target?.reasoningLevels.some((entry) => entry.value === currentDefaultLevel)
+      ? currentDefaultLevel
+      : undefined
+  return target?.defaultLevel ?? listed ?? target?.reasoningLevels[0]?.value
+}

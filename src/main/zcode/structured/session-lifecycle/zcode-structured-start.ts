@@ -279,12 +279,14 @@ async function spawnWiredChild(
       }
     }
   )
+  const modelEfforts = await deps.resolveModelEfforts?.(launch.cwd).catch(() => undefined)
   const session = new ZcodeStructuredSession(
     connection,
     {
       acquire,
       generation: input.generation,
       launch,
+      ...(modelEfforts ? { modelEfforts } : {}),
       logger,
       now: deps.now ?? Date.now,
       requestTimeoutMs: deps.requestTimeoutMs ?? null,
