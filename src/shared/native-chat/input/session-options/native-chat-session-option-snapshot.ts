@@ -244,11 +244,12 @@ export function nativeChatSessionOptionDescriptors(args: {
   // Legacy rows fold away like the launch picker's; a picker opens the section when the chat is on one.
   const { legacy, hidden } = classifyAgentModels(agent, args.legacyInventory ?? models)
   const labels = disambiguateModelChoiceLabels(models)
-  const modelChoices = models.map(({ id, description, provider }, index) => ({
+  const modelChoices = models.map(({ id, description, provider, providerGroup }, index) => ({
     value: id,
     label: labels[index] ?? id,
     ...(description ? { description } : {}),
     ...(provider ? { provider } : {}),
+    ...(providerGroup ? { providerGroup } : {}),
     ...(legacy.has(id) ? { legacy: true as const } : {}),
     ...(hidden.has(id) && id !== model.currentId ? { hidden: true as const } : {})
   }))

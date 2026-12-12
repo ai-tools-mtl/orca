@@ -166,19 +166,24 @@ export function NativeChatModelCombobox({
             <NativeChatModelCliUpdatePrompt match={promptMatch} cliUpdate={cliUpdate} />
           ) : null}
           <NativeChatSessionOptionWriteGroup busy={busy}>
+            {modelGroups ? (
+              modelGroups.map((group) => (
+                <CommandGroup key={group.group} heading={MODEL_PROVIDER_GROUP_LABELS[group.group]}>
+                  {group.rows.map(renderChoice)}
+                </CommandGroup>
+              ))
+            ) : (
+              <CommandGroup>{sections.rows.map(renderChoice)}</CommandGroup>
+            )}
             <CommandGroup>
-              {/* One keyed array, so a row moving between sections keeps its highlight. */}
-              {[
-                ...sections.rows.map(renderChoice),
-                ...(sections.legacy?.rows ?? []).map(renderChoice),
-                <AgentPickerLegacyModelsToggle
-                  key="legacy-toggle"
-                  total={sections.legacy?.count ?? 0}
-                  expanded={legacyExpanded}
-                  selection="palette"
-                  onToggle={toggleLegacy}
-                />
-              ]}
+              {(sections.legacy?.rows ?? []).map(renderChoice)}
+              <AgentPickerLegacyModelsToggle
+                key="legacy-toggle"
+                total={sections.legacy?.count ?? 0}
+                expanded={legacyExpanded}
+                selection="palette"
+                onToggle={toggleLegacy}
+              />
             </CommandGroup>
           </NativeChatSessionOptionWriteGroup>
         </CommandList>

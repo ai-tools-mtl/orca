@@ -8,6 +8,8 @@ export type AgentSessionModelOption = {
   description?: string
   /** The provider the model runs through, shown on every picker row; absent means unknown. */
   provider?: string
+  /** Which picker group the row belongs to; absent keeps the flat list (other agents). */
+  providerGroup?: 'coding-plan' | 'api' | 'personal'
   isDefault: boolean
   defaultEffort?: string
   /** Transient display declaration; null is observed unknown, absence supplies no evidence. */

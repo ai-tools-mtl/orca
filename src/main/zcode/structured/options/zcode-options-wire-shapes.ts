@@ -1,5 +1,11 @@
+import type { AgentSessionModelOption } from '../../../../shared/agent-session/options/model-catalog/agent-session-model-option'
 import { formatZcodeModelOption } from '../launch/zcode-structured-launch-resolution'
-import { readRecord, readString, readZcodeLevelChoices } from '../catalog/zcode-model-catalog-rows'
+import {
+  readRecord,
+  readString,
+  readZcodeLevelChoices,
+  zcodeProviderGroup
+} from '../catalog/zcode-model-catalog-rows'
 import type { ZcodeModelAvailability } from './zcode-structured-options'
 
 /** Parse one `model.available` entry; rows without a resolvable id are skipped. */
@@ -22,6 +28,7 @@ export function readAvailabilityRow(
       // Every row names its provider: the backend's label, else the personal config's name,
       // else the provider id (the reference picker's modelProviderName fallback).
       provider: readString(record?.providerLabel) ?? providerNames?.get(providerId) ?? providerId,
+      providerGroup: zcodeProviderGroup(providerId, providerNames),
       ...(typeof record?.contextWindow === 'number' ? { contextWindow: record.contextWindow } : {}),
       reasoningLevels: readZcodeLevelChoices(reasoning?.levels),
       ...(readString(reasoning?.defaultLevel)
@@ -101,4 +108,19 @@ export function zcodeLevelForSwitch(
       ? currentDefaultLevel
       : undefined
   return target?.defaultLevel ?? listed ?? target?.reasoningLevels.at(-1)?.value
+}
+
+/** The live options' model rows (the picker's inventory): exactly the row facts the renderer reads. */
+export function zcodeLiveModelOptions(
+  models: readonly ZcodeModelAvailability[]
+): AgentSessionModelOption[] {
+  return models.map((model) => ({
+    id: model.id,
+    label: model.label,
+    provider: model.provider,
+    ...(model.providerGroup ? { providerGroup: model.providerGroup } : {}),
+    isDefault: false,
+    ...(model.defaultLevel ? { defaultEffort: model.defaultLevel } : {}),
+    efforts: model.reasoningLevels
+  }))
 }

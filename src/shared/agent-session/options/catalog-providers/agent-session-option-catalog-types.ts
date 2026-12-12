@@ -54,6 +54,8 @@ export type CatalogModel = {
   description?: string
   /** The provider the model runs through, shown on every picker row; absent means unknown. */
   provider?: string
+  /** Which picker group the row belongs to; absent keeps the flat list (other agents). */
+  providerGroup?: 'coding-plan' | 'api' | 'personal'
   isDefault?: boolean
   /** The model this listed row runs (Claude's alias `opus` → `claude-opus-5-5`), where the host's listing states it. */
   resolvedModel?: string
