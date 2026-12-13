@@ -17,6 +17,12 @@ import { classifyZcodeSendRefusal, ZCODE_SEND_REFUSAL_RECOVERY_WAIT_MS } from '.
 // while a turn runs is refused -32010 mid-turn and queued by the backend only post-terminal
 // (steer events carry it), so Orca only tracks which of its own sends still await a provider echo.
 
+/** A send accepted by a live session echoes as turn.started almost immediately. A wedged
+ *  runtime accepts the send and then never starts the turn (the 2026-12-12 field wedge: the
+ *  provider request owns the core's loop, so a queued stop is never processed) — the bound
+ *  turns that silence into a rejection and a runtime restart. */
+export const ZCODE_SEND_ECHO_BOUND_MS = 20_000
+
 /** The provider's receipt or explicit refusal for one send, as the host's follow-up reads it. */
 export type ZcodeSendSettlement =
   | { clientMessageId: string; providerIdentity: AgentJournalItemIdentity }
@@ -30,12 +36,17 @@ export type ZcodeTurnsDeps = {
   agentName: string
   now: () => number
   settle: (settlement: ZcodeSendSettlement) => void
+  /** The runtime accepted a send and never started its turn: kill it so the crash-restart arm
+   *  reopens the chat (a stop would sit behind the wedged request forever). */
+  restartUnresponsive: () => void
 }
 
 export class ZcodeStructuredTurns {
   private readonly unsettled = new Set<string>()
   /** Sends mid-recovery awaiting their single retry; each wait is one deferred timeout. */
   private readonly recoveryWaits = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Accepted sends awaiting their turn echo; one deferred timeout per send. */
+  private readonly echoWaits = new Map<string, ReturnType<typeof setTimeout>>()
   private ended = false
 
   constructor(private readonly deps: ZcodeTurnsDeps) {}
@@ -47,6 +58,7 @@ export class ZcodeStructuredTurns {
   /** A send is outstanding until a provider echo or a failure names it. */
   dispatch(input: { clientMessageId: string; text: string }): { state: 'admitted' } {
     this.unsettled.add(input.clientMessageId)
+    this.armEchoWait(input.clientMessageId)
     this.deps.translator()?.beginSend(input.clientMessageId, input.text)
     const target = this.sendTargetSessionId()
     if (target === null) {
@@ -120,6 +132,33 @@ export class ZcodeStructuredTurns {
     this.recoveryWaits.set(input.clientMessageId, timer)
   }
 
+  /** One deferred timeout per accepted send: the turn echo clears it, a silent runtime fires
+   *  the rejection and the restart. */
+  private armEchoWait(clientMessageId: string): void {
+    this.clearEchoWait(clientMessageId)
+    const timer = setTimeout(() => {
+      this.echoWaits.delete(clientMessageId)
+      if (this.ended || !this.unsettled.has(clientMessageId)) {
+        return
+      }
+      this.rejectSend(
+        clientMessageId,
+        providerDiagnostic('the session stopped responding; restarting it', 'person')
+      )
+      this.deps.restartUnresponsive()
+    }, ZCODE_SEND_ECHO_BOUND_MS)
+    timer.unref()
+    this.echoWaits.set(clientMessageId, timer)
+  }
+
+  private clearEchoWait(clientMessageId: string): void {
+    const timer = this.echoWaits.get(clientMessageId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.echoWaits.delete(clientMessageId)
+    }
+  }
+
   private turnOpen(): boolean {
     return this.deps.translator()?.currentTurnKey != null
   }
@@ -146,6 +185,7 @@ export class ZcodeStructuredTurns {
     providerTurnId: string | null,
     providerMessageId: string | null
   ): void {
+    this.clearEchoWait(clientMessageId)
     if (this.unsettled.delete(clientMessageId)) {
       const sessionId = this.sessionId()
       const turnToken = providerMessageId ?? providerTurnId
@@ -165,6 +205,7 @@ export class ZcodeStructuredTurns {
   }
 
   private rejectUnknown(clientMessageId: string, reason: string): void {
+    this.clearEchoWait(clientMessageId)
     this.deps.translator()?.forgetSend(clientMessageId)
     if (!this.unsettled.delete(clientMessageId)) {
       return
@@ -173,6 +214,7 @@ export class ZcodeStructuredTurns {
   }
 
   private rejectSend(clientMessageId: string, reason: ProviderDiagnostic | undefined): void {
+    this.clearEchoWait(clientMessageId)
     this.deps.translator()?.forgetSend(clientMessageId)
     if (!this.unsettled.delete(clientMessageId)) {
       return
@@ -207,6 +249,10 @@ export class ZcodeStructuredTurns {
       clearTimeout(timer)
     }
     this.recoveryWaits.clear()
+    for (const timer of this.echoWaits.values()) {
+      clearTimeout(timer)
+    }
+    this.echoWaits.clear()
     // Set iteration tolerates deleting the current entry, so no snapshot copy is needed.
     for (const clientMessageId of this.unsettled) {
       this.deps.translator()?.forgetSend(clientMessageId)

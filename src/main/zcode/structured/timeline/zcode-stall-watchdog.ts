@@ -52,6 +52,8 @@ export type ZcodeStallWatchdogDeps = {
   readLiveRoster: () => Promise<readonly ZcodeSubagentRunningRow[] | null>
   /** The ending delivery through the session's existing turn path; true when the turn ended. */
   endTurn: (ending: ZcodeStallEnding) => boolean
+  /** A no-response ending also restarts the wedged child (a stop would never be processed). */
+  restartUnresponsive?: () => void
   log?: StructuredAgentSessionLogger
 }
 
@@ -69,6 +71,8 @@ export type ZcodeSessionStallWiring = {
     options?: { timeoutMs?: number | null }
   ) => Promise<unknown>
   notifyStop: (sessionId: string) => void
+  /** The no-response arm's recovery: kill the wedged child so the crash-restart arm reopens. */
+  restartUnresponsive?: () => void
   requestTimeoutMs: () => number | null
   log?: StructuredAgentSessionLogger
 }
@@ -127,6 +131,7 @@ export function createZcodeSessionStallWatchdog(
       }
       return true
     },
+    restartUnresponsive: wiring.restartUnresponsive,
     log: wiring.log
   })
 }
@@ -152,9 +157,12 @@ export class ZcodeStallWatchdog {
       isOpen: () => this.armed && !this.disposed,
       turnKey: () => this.armedKey,
       endTurn: (ending) => {
-        // The no-response ending is this turn's terminal: disarm the stall arm before delivering.
+        // The no-response ending is this turn's terminal: disarm the stall arm, deliver the
+        // row, then restart the wedged child (a stop would sit behind the hung request).
         this.terminal()
-        return deps.endTurn(ending)
+        const ended = deps.endTurn(ending)
+        deps.restartUnresponsive?.()
+        return ended
       },
       log: deps.log
     })

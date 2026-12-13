@@ -8,14 +8,18 @@ import { ZcodeStallWatchdog, type ZcodeStallEnding } from './zcode-stall-watchdo
 
 const RESPONSE_BOUND_MS = 120_000
 
-function watchdog(endTurn: (ending: ZcodeStallEnding) => boolean): ZcodeStallWatchdog {
+function watchdog(
+  endTurn: (ending: ZcodeStallEnding) => boolean,
+  restartUnresponsive?: () => void
+): ZcodeStallWatchdog {
   return new ZcodeStallWatchdog({
     idleBoundMs: 15 * 60_000,
     toolActiveBoundMs: 30 * 60_000,
     responseBoundMs: RESPONSE_BOUND_MS,
     now: () => Date.now(),
     readLiveRoster: async () => [],
-    endTurn
+    endTurn,
+    ...(restartUnresponsive ? { restartUnresponsive } : {})
   })
 }
 
@@ -46,13 +50,16 @@ describe('ZcodeStallWatchdog no-response arm', () => {
   it('ends the open turn when a provider request produces nothing for the bound', () => {
     vi.useFakeTimers()
     const endTurn = vi.fn((_ending: ZcodeStallEnding) => true)
-    const dog = watchdog(endTurn)
+    const restart = vi.fn()
+    const dog = watchdog(endTurn, restart)
     dog.observe(TURN_OPEN)
     dog.observeSessionEvent('session.updated', REQUEST_STARTED, [])
     vi.advanceTimersByTime(RESPONSE_BOUND_MS - 1)
     expect(endTurn).not.toHaveBeenCalled()
+    expect(restart).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
     expect(endTurn).toHaveBeenCalledTimes(1)
+    expect(restart).toHaveBeenCalledTimes(1)
     expect(endTurn.mock.calls[0][0]).toMatchObject({ arm: 'no-response', turnKey: 't1' })
     expect(endTurn.mock.calls[0][0].message).toMatch(/produced no response/)
     expect(dog.pendingTimers).toBe(0)
@@ -61,23 +68,27 @@ describe('ZcodeStallWatchdog no-response arm', () => {
   it('stays silent once the model responds', () => {
     vi.useFakeTimers()
     const endTurn = vi.fn((_ending: ZcodeStallEnding) => true)
-    const dog = watchdog(endTurn)
+    const restart = vi.fn()
+    const dog = watchdog(endTurn, restart)
     dog.observe(TURN_OPEN)
     dog.observeSessionEvent('session.updated', REQUEST_STARTED, [])
     dog.observeSessionEvent('model.streaming', { kind: 'reasoning_delta', delta: 'x' }, TEXT_DELTA)
     vi.advanceTimersByTime(RESPONSE_BOUND_MS * 3)
     expect(endTurn).not.toHaveBeenCalled()
+    expect(restart).not.toHaveBeenCalled()
   })
 
   it('a terminal clears the arm', () => {
     vi.useFakeTimers()
     const endTurn = vi.fn((_ending: ZcodeStallEnding) => true)
-    const dog = watchdog(endTurn)
+    const restart = vi.fn()
+    const dog = watchdog(endTurn, restart)
     dog.observe(TURN_OPEN)
     dog.observeSessionEvent('session.updated', REQUEST_STARTED, [])
     dog.observeSessionEvent('turn.completed', { resultType: 'success' }, TURN_END)
     vi.advanceTimersByTime(RESPONSE_BOUND_MS * 2)
     expect(endTurn).not.toHaveBeenCalled()
+    expect(restart).not.toHaveBeenCalled()
   })
 
   it('a scheduled retry re-arms a fresh bound', () => {

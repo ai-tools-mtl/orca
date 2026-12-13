@@ -1,5 +1,4 @@
 import type { StructuredAgentSessionEventSink } from '../../../native-chat/agent-session-wire/journal-ingress/structured-agent-session-event-sink'
-import type { StructuredAgentSessionProviderOpenResult } from '../../../native-chat/agent-session-wire/startup/structured-agent-session-provider-open-contract'
 import type { AgentSessionIdleConfirmation } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import type { AgentSessionSlashCommand } from '../../../../shared/agent-session/agent-session-wire'
 import type { ProviderTimelineEvent } from '../../../native-chat/agent-session-timeline/provider-timeline-event'
@@ -24,6 +23,7 @@ import { createZcodeSessionCatalogRefresh } from '../catalog/zcode-model-catalog
 import { openZcodeSession } from './zcode-structured-session-open'
 import { answerZcodeServerRequest } from './zcode-structured-session-server-request'
 import { ZcodeRuntimeHeadersAsks } from './zcode-runtime-headers-ask'
+import { restartUnresponsiveZcodeRuntime } from './zcode-runtime-restart'
 import type {
   ZcodePendingPushRefusal,
   ZcodeStructuredSessionDeps
@@ -82,7 +82,7 @@ export class ZcodeStructuredSession {
     this.acquisitionGeneration = deps.generation
     this.prompts = new ZcodeStructuredPrompts({
       lane: () => this.lane,
-      admits: () => this.acceptsRequests(),
+      admits: () => !this.ended && this.journalClosed === null && !this.closeRequested,
       respond: (frameId, reply) => connection.respond(frameId, reply)
     })
     this.turns = new ZcodeStructuredTurns({
@@ -91,7 +91,8 @@ export class ZcodeStructuredSession {
       translator: () => this.lane?.translator ?? null,
       agentName: 'ZCode',
       now: deps.now,
-      settle: (settlement) => deps.onSettled(settlement)
+      settle: (settlement) => deps.onSettled(settlement),
+      restartUnresponsive: () => restartUnresponsiveZcodeRuntime(connection)
     })
     // The roster read is feature-detected through this session's own capability cache; evidence
     // publishes with the session's sink as producer, so rows land in this chat's journal. Its
@@ -116,6 +117,7 @@ export class ZcodeStructuredSession {
       providerSessionId: () => this.providerSessionId,
       request: (method, params, options) => this.connection.request(method, params, options),
       notifyStop: (sessionId) => this.connection.notify('session/stop', { sessionId }),
+      restartUnresponsive: () => restartUnresponsiveZcodeRuntime(connection),
       requestTimeoutMs: () => deps.requestTimeoutMs,
       log: deps.logger
     })
@@ -128,13 +130,14 @@ export class ZcodeStructuredSession {
       applyRows: (rows) => this.declareModels(rows),
       currentModel: () => this.options.modelId,
       reassertModel: (value) => this.setOption('model', value, deps.requestTimeoutMs),
-      isClosing: () => !this.acceptsRequests(),
+      isClosing: () => this.ended || this.journalClosed !== null || this.closeRequested,
       log: deps.logger
     })
   }
 
-  private acceptsRequests(): boolean {
-    return !this.ended && this.journalClosed === null && !this.closeRequested
+  /** The open handshake lives in zcode-structured-session-open.ts. */
+  open(signal: AbortSignal): ReturnType<typeof openZcodeSession> {
+    return openZcodeSession(this, signal)
   }
 
   /** Routes one connection notification. */
@@ -242,11 +245,6 @@ export class ZcodeStructuredSession {
       now: this.deps.now,
       log: this.deps.logger
     })
-  }
-
-  /** The open handshake lives in zcode-structured-session-open.ts. */
-  open(signal: AbortSignal): Promise<StructuredAgentSessionProviderOpenResult> {
-    return openZcodeSession(this, signal)
   }
 
   adoptSnapshotContextWindow(window: number): void {
