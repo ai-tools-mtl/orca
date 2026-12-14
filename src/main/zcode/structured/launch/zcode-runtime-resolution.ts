@@ -67,8 +67,9 @@ export function findBundledZcodeRuntime(): string | null {
  *   (`ELECTRON_RUN_AS_NODE=1` on the bundle's own Electron binary); the route is
  *   verified live by phase-2 Probe 0 on the mounted 4.0.0 bundle (both routes
  *   booted, Route A won), adopted for installed trees per A4.
- * - macOS: the system-Node preference stands (the bundle's TUI import is the recorded macOS
- *   concern; the existing resolveSystemNode posture is kept).
+ * - macOS: Route A too — verified live 2026-12-14 on the installed 4.x arm64 bundle (the
+ *   app-server boots and frames over stdio), retiring the recorded TUI-import concern; the
+ *   system-Node arm survives only as the legacy no-binary fallback.
  * - Windows: the Electron binary launches with the run-as-node variable per the zcode-acp argv
  *   shape (`[Binary, Entrypoint, "app-server", "--stdio"]`).
  * No version-string branching (evidence rule C2). A packed-AppImage winner mounts read-only at
@@ -87,9 +88,7 @@ export async function zcodeBundledLaunch(
     const launch =
       candidate.kind === 'appimage'
         ? await mountedAppImageLaunch(candidate.appImagePath)
-        : platform() === 'darwin'
-          ? await systemNodeLaunch(candidate.runtimePath, pathEnv)
-          : routeALaunch(candidate.binaryPath, candidate.runtimePath)
+        : routeALaunch(candidate.binaryPath, candidate.runtimePath)
     if (launch) {
       return withVersionEnv(launch)
     }
@@ -124,6 +123,11 @@ async function legacyTreeLaunch(
   pathEnv: string | null | undefined
 ): Promise<ZcodeBundledLaunch | null> {
   if (platform() === 'darwin') {
+    // The .app tree keeps the binary at Contents/MacOS, two levels above the Resources runtime.
+    const binaryPath = join(dirname(dirname(dirname(runtimePath))), 'MacOS', 'ZCode')
+    if (await regularFileExists(binaryPath)) {
+      return routeALaunch(binaryPath, runtimePath)
+    }
     return systemNodeLaunch(runtimePath, pathEnv)
   }
   const binaryPath = join(
