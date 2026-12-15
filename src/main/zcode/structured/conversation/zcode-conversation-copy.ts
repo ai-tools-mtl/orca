@@ -23,6 +23,7 @@ import type { StructuredAgentCommandSettings } from '../../../native-chat/agent-
 import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
 import { zcodeHeadlessLaunch } from '../launch/zcode-headless-launch'
 import { zcodeDesktopEnvKeys } from '../launch/zcode-structured-launch-resolution'
+import { readRecord, readString } from '../catalog/zcode-model-catalog-rows'
 
 // Fork a persisted zcode conversation over a short-lived app-server of its own — the source chat
 // may have no live child, and forked sessions are first-class resume targets. zcode has no rewind
@@ -341,15 +342,4 @@ function copyFailure(error: unknown): ZcodeConversationCopyRefusedError {
     return new ZcodeConversationCopyRefusedError('busy', message)
   }
   return new ZcodeConversationCopyRefusedError('provider-refused', message)
-}
-
-function readRecord(value: unknown): Record<string, unknown> | null {
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
-}
-
-function readString(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null
 }
