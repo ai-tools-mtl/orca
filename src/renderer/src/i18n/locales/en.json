@@ -15817,7 +15817,10 @@
           "terminalTitle": "ZCode sign-in",
           "terminalLabel": "ZCode sign-in terminal",
           "apiKeyInstructions": "Press Enter to start ZCode, then enter /login and choose the API-key option for your plan site. Enter the key in ZCode’s masked prompt.",
-          "oauthInstructions": "Press Enter to run the sign-in command, then open the authorization URL printed by ZCode. Sign-in is saved on this terminal’s execution host."
+          "oauthInstructions": "Press Enter to run the sign-in command, then open the authorization URL printed by ZCode. Sign-in is saved on this terminal’s execution host.",
+          "search": {
+            "description": "Sign in to use GLM as a coding agent. The quota API key above only monitors usage; ZCode owns its own sign-in and model selection."
+          }
         },
         "ZcodePlanAccountsSection": {
           "site": {
