@@ -118,11 +118,7 @@ export async function openZcodeSession(
     // surface): its `model.available` lists every materialized provider's models — the plan's
     // account rows, the full plain catalog and the personal providers — while the subscribe
     // snapshot scopes to the live selection. Adopt it so the picker opens with the whole menu.
-    const createdSettings = readRecord(created?.settings)
-    if (createdSettings) {
-      const model = readRecord(createdSettings.model)
-      session.options.adoptAvailability(model?.available, model?.current)
-    }
+    session.options.adoptReplyModelInventory(created)
   }
   if (!providerSessionId) {
     throw new Error('zcode app-server opened no session id')
@@ -265,7 +261,11 @@ async function resumeSession(
         ...sessionTools(session)
       },
       { timeoutMs: session.deps.requestTimeoutMs, onReply: () => signal.throwIfAborted() }
-    )) as { session?: unknown } | null
+    )) as { session?: unknown; settings?: unknown } | null
+    // The resume reply carries the same full registry read-back as create (live probe 2026-12-14,
+    // no state push follows): without adopting it a resumed session's inventory stays empty and
+    // every model switch resolves no reasoning level — a bare setModel the runtime refuses.
+    session.options.adoptReplyModelInventory(resumed)
     return readString(readRecord(readRecord(resumed)?.session)?.sessionId)
   } catch (error) {
     signal.throwIfAborted()

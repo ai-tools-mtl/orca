@@ -1,4 +1,9 @@
 import type { AgentSessionModelOption } from '../../../../shared/agent-session/options/model-catalog/agent-session-model-option'
+import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
+import {
+  ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID,
+  zcodeAccountProviderOfPlain
+} from '../credentials/zcode-chat-credentials'
 import { formatZcodeModelOption } from '../launch/zcode-structured-launch-resolution'
 import {
   readRecord,
@@ -66,30 +71,41 @@ export function contextUsageField(contextUsage: { used?: number; window?: number
   }
 }
 
-/** The rows a state push carries, keeping the reasoning facts a richer previous row listed (the
+/** The rows a state push carries, updating its own rows in place: a patch scopes to its subject
+ *  (a `prompt_completed` push lists only the live account's models), so rows it does not mention
+ *  keep the registry the session already knows — a replacing merge made the picker forget the
+ *  personal providers mid-chat and model switches went out bare (runtime-refused "Reasoning
+ *  level is required"). Each row keeps the reasoning facts a richer previous row listed (the
  *  SubQ Savant case: 'enabled' in the create reply, absent from the state push). */
 export function adoptAvailabilityRows(
   previousRows: readonly ZcodeModelAvailability[],
   available: unknown,
   providerNames?: ReadonlyMap<string, string>
 ): ZcodeModelAvailability[] {
-  const previous = new Map(previousRows.map((row) => [row.id, row]))
-  const entries = Array.isArray(available) ? available : []
-  return entries
-    .flatMap((entry) => readAvailabilityRow(entry, providerNames))
-    .map((row) => {
-      const richer = previous.get(row.id)
-      if (!richer || row.reasoningLevels.length > 0) {
-        return row
+  const merged = new Map(previousRows.map((row) => [row.id, row]))
+  // A non-array block (an absent or malformed reply field) keeps the previous inventory: only a
+  // real registry read-back replaces it.
+  if (!Array.isArray(available)) {
+    return [...merged.values()]
+  }
+  for (const entry of available) {
+    for (const row of readAvailabilityRow(entry, providerNames)) {
+      const richer = merged.get(row.id)
+      if (!richer) {
+        merged.set(row.id, row)
+        continue
       }
-      return {
+      merged.set(row.id, {
         ...row,
-        reasoningLevels: richer.reasoningLevels,
+        reasoningLevels:
+          row.reasoningLevels.length > 0 ? row.reasoningLevels : richer.reasoningLevels,
         ...((row.defaultLevel ?? richer.defaultLevel)
           ? { defaultLevel: row.defaultLevel ?? richer.defaultLevel }
           : {})
-      }
-    })
+      })
+    }
+  }
+  return [...merged.values()]
 }
 
 /** The level a switch carries (the Desktop's completeNewModelSelection rule): an explicitly
@@ -123,4 +139,56 @@ export function zcodeLiveModelOptions(
     ...(model.defaultLevel ? { defaultEffort: model.defaultLevel } : {}),
     efforts: model.reasoningLevels
   }))
+}
+
+/**
+ * One `session/setModel` of a selection, retried once through the selection's alternate spelling
+ * when the runtime answers its coded model-not-found: the account-spelled models of a
+ * desktop-synced plan register lazily in a fresh child (the 4.2.0 handler answers such a
+ * selection with `中不存在 Model: [object Object]`), while the plain binding routes the same
+ * model. Returns the accepted spelling — callers store it, so a follow-up effort write binds
+ * against the spelling the runtime actually took.
+ */
+export async function zcodeWriteModelBinding(
+  connection: Pick<ZcodeAppServerConnection, 'request'>,
+  providerSessionId: string,
+  selection: { providerId: string; modelId: string },
+  level: string | undefined,
+  timeoutMs: number | null
+): Promise<{ providerId: string; modelId: string }> {
+  const attempt = (target: { providerId: string; modelId: string }) =>
+    connection.request(
+      'session/setModel',
+      {
+        sessionId: providerSessionId,
+        model: {
+          providerId: target.providerId,
+          modelId: target.modelId,
+          // Models whose menu demands a level (GLM-5.3-Flash) refuse a bare switch; the
+          // follow-up effort write carries the person's real pick. A model that lists no
+          // levels gets the bare switch — never a global thought level it would refuse.
+          ...(level ? { options: { reasoningLevel: level } } : {})
+        },
+        persistAsWorkspaceLastUsed: false
+      },
+      { timeoutMs }
+    )
+  try {
+    await attempt(selection)
+    return selection
+  } catch (error) {
+    const alternate =
+      ZCODE_PLAN_PLAIN_PROVIDER_BY_ACCOUNT_ID[selection.providerId] ??
+      zcodeAccountProviderOfPlain(selection.providerId)
+    if (
+      alternate === undefined ||
+      !(error instanceof Error) ||
+      error.name !== 'ZcodeAppServerRequestError' ||
+      !/Provider Registry 中不存在 Model:/u.test(error.message)
+    ) {
+      throw error
+    }
+    await attempt({ providerId: alternate, modelId: selection.modelId })
+    return { providerId: alternate, modelId: selection.modelId }
+  }
 }

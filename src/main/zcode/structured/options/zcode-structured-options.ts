@@ -2,7 +2,8 @@ import {
   adoptAvailabilityRows,
   contextUsageField,
   zcodeLevelForSwitch,
-  zcodeLiveModelOptions
+  zcodeLiveModelOptions,
+  zcodeWriteModelBinding
 } from './zcode-options-wire-shapes'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
 import type { ZcodeStructuredSessionLiveOptions } from './zcode-live-options'
@@ -93,6 +94,17 @@ export class ZcodeStructuredOptions {
     }
     this.rebuildModels()
     this.mirrorBuiltinPlanRows()
+  }
+
+  /**
+   * The `settings.model.available` block a create or resume reply carries — the same full
+   * registry read-back in both (live probe 2026-12-14; no state push follows a resume). Without
+   * adopting the resume reply a resumed session's inventory stays empty, so every model switch
+   * resolves no reasoning level and goes out as a bare setModel the runtime refuses.
+   */
+  adoptReplyModelInventory(reply: unknown): void {
+    const model = readRecord(readRecord(readRecord(reply)?.settings)?.model)
+    this.adoptAvailability(model?.available, model?.current)
   }
 
   /**
@@ -303,25 +315,17 @@ export class ZcodeStructuredOptions {
         )
       }
       const level = zcodeLevelForSwitch(this.models, value, this.effortOf(this.currentModelId))
-      await connection.request(
-        'session/setModel',
-        {
-          sessionId: providerSessionId,
-          model: {
-            providerId: model.providerId,
-            modelId: model.modelId,
-            // Models whose menu demands a level (GLM-5.3-Flash) refuse a bare switch; the
-            // follow-up effort write carries the person's real pick. A model that lists no
-            // levels gets the bare switch — never a global thought level it would refuse.
-            ...(level ? { options: { reasoningLevel: level } } : {})
-          },
-          persistAsWorkspaceLastUsed: false
-        },
-        { timeoutMs }
+      const accepted = await zcodeWriteModelBinding(
+        connection,
+        providerSessionId,
+        model,
+        level,
+        timeoutMs
       )
-      this.currentModelId = value
-      this.selectedEffort = level ? { modelId: value, level } : null
-      return { model: value }
+      const acceptedId = formatZcodeModelOption(accepted)
+      this.currentModelId = acceptedId
+      this.selectedEffort = level ? { modelId: acceptedId, level } : null
+      return { model: acceptedId }
     }
     if (key === 'effort') {
       // Capture the model identity before the await: an availability push that lands mid-request
@@ -331,20 +335,14 @@ export class ZcodeStructuredOptions {
       if (!model) {
         throw new Error('zcode effort follows a selected model; pick a model first')
       }
-      await connection.request(
-        'session/setModel',
-        {
-          sessionId: providerSessionId,
-          model: {
-            providerId: model.providerId,
-            modelId: model.modelId,
-            options: { reasoningLevel: value }
-          },
-          persistAsWorkspaceLastUsed: false
-        },
-        { timeoutMs }
+      const accepted = await zcodeWriteModelBinding(
+        connection,
+        providerSessionId,
+        model,
+        value,
+        timeoutMs
       )
-      this.selectedEffort = { modelId: requestedModelId, level: value }
+      this.selectedEffort = { modelId: formatZcodeModelOption(accepted), level: value }
       return { effort: value }
     }
     if (key === 'interactionMode' || key === 'permissionMode') {
