@@ -67,9 +67,8 @@ export function findBundledZcodeRuntime(): string | null {
  *   (`ELECTRON_RUN_AS_NODE=1` on the bundle's own Electron binary); the route is
  *   verified live by phase-2 Probe 0 on the mounted 4.0.0 bundle (both routes
  *   booted, Route A won), adopted for installed trees per A4.
- * - macOS: Route A too — verified live 2026-12-14 on the installed 4.x arm64 bundle (the
- *   app-server boots and frames over stdio), retiring the recorded TUI-import concern; the
- *   system-Node arm survives only as the legacy no-binary fallback.
+ * - macOS: host Node first — Electron app-server children check in as Foreground LaunchServices
+ *   apps ("exec" Dock tiles); Node children stay BackgroundOnly, Route A is the fallback.
  * - Windows: the Electron binary launches with the run-as-node variable per the zcode-acp argv
  *   shape (`[Binary, Entrypoint, "app-server", "--stdio"]`).
  * No version-string branching (evidence rule C2). A packed-AppImage winner mounts read-only at
@@ -88,7 +87,10 @@ export async function zcodeBundledLaunch(
     const launch =
       candidate.kind === 'appimage'
         ? await mountedAppImageLaunch(candidate.appImagePath)
-        : routeALaunch(candidate.binaryPath, candidate.runtimePath)
+        : platform() === 'darwin'
+          ? ((await systemNodeLaunch(candidate.runtimePath, pathEnv)) ??
+            routeALaunch(candidate.binaryPath, candidate.runtimePath))
+          : routeALaunch(candidate.binaryPath, candidate.runtimePath)
     if (launch) {
       return withVersionEnv(launch)
     }
@@ -123,12 +125,13 @@ async function legacyTreeLaunch(
   pathEnv: string | null | undefined
 ): Promise<ZcodeBundledLaunch | null> {
   if (platform() === 'darwin') {
-    // The .app tree keeps the binary at Contents/MacOS, two levels above the Resources runtime.
-    const binaryPath = join(dirname(dirname(dirname(runtimePath))), 'MacOS', 'ZCode')
-    if (await regularFileExists(binaryPath)) {
-      return routeALaunch(binaryPath, runtimePath)
+    // Node first so MCP children stay BackgroundOnly; the .app binary is the no-Node fallback.
+    const nodeLaunch = await systemNodeLaunch(runtimePath, pathEnv)
+    if (nodeLaunch) {
+      return nodeLaunch
     }
-    return systemNodeLaunch(runtimePath, pathEnv)
+    const binaryPath = join(dirname(dirname(dirname(runtimePath))), 'MacOS', 'ZCode')
+    return (await regularFileExists(binaryPath)) ? routeALaunch(binaryPath, runtimePath) : null
   }
   const binaryPath = join(
     dirname(dirname(runtimePath)),
@@ -168,15 +171,7 @@ async function systemNodeLaunch(
   pathEnv: string | null | undefined
 ): Promise<ZcodeBundledLaunch | null> {
   const node = await resolveSystemNode(pathEnv)
-  if (!node) {
-    return null
-  }
-  return {
-    command: node,
-    prefixArgs: [],
-    args: [runtimePath],
-    env: {}
-  }
+  return node ? { command: node, prefixArgs: [], args: [runtimePath], env: {} } : null
 }
 
 async function regularFileExists(path: string): Promise<boolean> {
