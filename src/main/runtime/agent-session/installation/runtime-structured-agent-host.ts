@@ -33,7 +33,6 @@ import {
   withSavedAccounts
 } from './usage-limit-account-usage'
 import type { StructuredAgentSessionRuntimeDeps } from './structured-agent-session-runtime-contract'
-import type { AutomaticAccountSwitchProvider } from '../../../../shared/settings/host-owned-settings'
 import { continuesAfterUsageLimit } from '../../../../shared/native-chat/settings/native-chat-usage-limit-auto-continue'
 import { hostSleepKey } from '../../terminal/stop/worktree-terminal-sleep-key'
 import type { AccountSwitchSettings } from '../../../providers/accounts/automatic-account-switch'
@@ -49,7 +48,7 @@ import { AGY_HOST_SELECTION } from '../../../antigravity/agy-account-selection'
 import type { TerminalUsageLimit } from '../../terminal/recovery/terminal-usage-limit'
 import { subscribeTerminalLimitAvailability } from '../../terminal/recovery/terminal-limit-availability'
 import { createHostAutomaticSwitchAdapters } from './automatic-switch-host-adapters'
-import { isWslGuestProcessAsync } from '../../../wsl/filesystem/wsl-guest-windows-drive-path'
+import { accountSwitchStateKey, agyHostReadiness } from './automatic-switch-host-state'
 
 type TabGroupLayout = OrcaRuntimeWithPruneMobileSessionTabGroupLayout
 type CreateSupport = OrcaRuntimeWithGetStructuredAgentSessionCreateSupport
@@ -120,12 +119,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
 
   private buildAutomaticSwitchRuntime() {
     const settings = (): AccountSwitchSettings => this.requireStore().getSettings()
-    const wslHost = process.env.WSL_DISTRO_NAME?.trim() || process.env.WSL_INTEROP?.trim()
-    let agyHost = process.platform !== 'linux' || !wslHost
-    const agyHostReady =
-      process.platform === 'linux' && agyHost
-        ? isWslGuestProcessAsync().then((wsl) => (agyHost = !wsl))
-        : Promise.resolve(agyHost)
+    const { isAgyHost, isAgyHostReady } = agyHostReadiness()
     const sources = usageLimitAccountSources({
       rateLimits: () => this.accounts.usageRateLimits(),
       settings,
@@ -134,14 +128,7 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
       claudeLaunchEnv: (value) => this.structuredAgentLaunchEnv('claude', value)
     })
     const accountSources = withSavedAccounts(sources, () => settings().antigravityChatAuth)
-    const stateKey = (provider: AutomaticAccountSwitchProvider, now: number, extra = '') => {
-      const activeCooldowns = Object.entries(settings().accountCooldowns?.[provider] ?? {})
-        .filter(([, until]) => Number.isFinite(until) && until > now)
-        .map(([key]) => key)
-        .sort()
-        .join(',')
-      return `${accountSources.accountWitness(provider)}:${activeCooldowns}${extra}`
-    }
+    const stateKey = accountSwitchStateKey(accountSources, settings)
     const paneMover = new AutomaticPaneMover({
       isSwitchingEnabled: () => settings().automaticAccountSwitching === true,
       continuesAfterUsageLimit: () => continuesAfterUsageLimit(settings()),
@@ -158,8 +145,8 @@ export abstract class RuntimeStructuredAgentHost extends OrcaRuntimeWithStartTui
     )
     const adapters = createHostAutomaticSwitchAdapters({
       settings,
-      isAgyHost: () => agyHost,
-      isAgyHostReady: () => agyHostReady,
+      isAgyHost,
+      isAgyHostReady,
       stateKey,
       launchAccountId: accountSources.launchAccountId,
       hostAccountSelection: (provider) => this.accounts.hostAccountSelection(provider),
