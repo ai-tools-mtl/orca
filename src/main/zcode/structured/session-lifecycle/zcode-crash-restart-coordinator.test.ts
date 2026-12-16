@@ -43,10 +43,12 @@ function coordinatorDeps(): ZcodeStructuredSessionAdapterDeps {
 function acquiredChild(): {
   process: { hostId: string; pid: number; processStartTimeMs: null; spawnToken: string }
   acquisitionGeneration: string
+  launchAccount: { kind: 'untracked' }
 } {
   return {
     process: { hostId: 'host-1', pid: 4242, processStartTimeMs: null, spawnToken: 'spawn-token' },
-    acquisitionGeneration: 'generation-1'
+    acquisitionGeneration: 'generation-1',
+    launchAccount: { kind: 'untracked' }
   }
 }
 

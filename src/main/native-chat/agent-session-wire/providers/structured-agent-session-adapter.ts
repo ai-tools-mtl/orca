@@ -23,7 +23,6 @@ import type { AgentSessionRewindReason } from '../../../../shared/agent-session/
 import type { AgentJournalTurnItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
 import type { AgentSessionProviderHandleLink } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
-import type { AgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { StructuredAgentGenerateTextInput } from './structured-agent-generate-text-input'
 import type {
   AgentSessionExecutionLocation,
