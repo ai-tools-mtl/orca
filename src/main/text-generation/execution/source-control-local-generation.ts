@@ -16,6 +16,7 @@ import { prepareSourceControlReadOnlyPlan } from '../policies/source-control-rea
 import { SOURCE_CONTROL_GENERATION_TIMEOUT_MS } from './source-control-generation-limits'
 import { textGenerationFailure } from '../../../shared/text-generation/text-generation-failure-copy'
 import type {
+  CommitMessageGenerationTarget,
   InternalTextGenerationResult,
   LocalGenerationTarget,
   LocalProcessExecution,
@@ -33,6 +34,14 @@ export function runLocalPlanForAgent(input: {
   /** How long the agent may run; the source-control default when absent. */
   timeoutMs?: number
 }): Promise<InternalTextGenerationResult> {
+  if (input.agentId === ZCODE_GENERATION_AGENT_ID) {
+    return runZcodeNativeTextTask({
+      plan: input.plan,
+      target: input.target,
+      operation: input.operation,
+      ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
+    })
+  }
   const needsPolicy = ['codex', 'kimi', 'dsh', 'antigravity', 'amp', 'muse'].includes(input.agentId)
   const wslDistro =
     input.plan.promptFile || input.plan.taskFiles?.length || needsPolicy
@@ -143,6 +152,54 @@ export function runLocalPlanForAgent(input: {
     input.plan.env,
     !!input.shouldExecute
   )
+}
+
+const ZCODE_GENERATION_AGENT_ID = 'zcode'
+
+/** The zcode agent's text task on the native runtime through the session-host adapter seam —
+ *  never a CLI spawn of the wrapper persona; null outcomes map onto the lane's failure results. */
+export async function runZcodeNativeTextTask(input: {
+  plan: CommitMessagePlan<GenerationArgument>
+  target: CommitMessageGenerationTarget
+  operation: TextGenerationOperation
+  shouldExecute?: () => boolean
+}): Promise<InternalTextGenerationResult> {
+  const laneKey = localGenerationLaneKey(
+    input.operation,
+    input.target.cwd,
+    'laneId' in input.target ? input.target.laneId : undefined
+  )
+  const canceled = new AbortController()
+  const cancel = (): void => canceled.abort()
+  setLocalGenerationCancelToken(laneKey, cancel)
+  const failure = (): InternalTextGenerationResult =>
+    canceled.signal.aborted || input.shouldExecute?.() === false
+      ? { success: false, error: 'Generation canceled.', canceled: true }
+      : {
+          success: false,
+          ...textGenerationFailure('agentCouldNotStart', { label: input.plan.label })
+        }
+  try {
+    const { getStructuredAgentSessionHost } =
+      await import('../../native-chat/agent-session-wire/host/structured-agent-session-registry')
+    const generateText = getStructuredAgentSessionHost()?.deps.adapter.generateText
+    if (!generateText) {
+      return failure()
+    }
+    const reply = await generateText({
+      agent: ZCODE_GENERATION_AGENT_ID,
+      prompt: input.plan.stdinPayload ?? input.plan.promptFile?.content ?? '',
+      textTaskOperation: input.operation,
+      ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {}),
+      signal: canceled.signal
+    })
+    if (reply !== null) {
+      return { success: true, rawOutput: reply, agentLabel: input.plan.label }
+    }
+    return failure()
+  } finally {
+    clearLocalGenerationCancelToken(laneKey, cancel)
+  }
 }
 
 function runCodexLocalPlanUnderHomeLock(

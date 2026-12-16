@@ -22,10 +22,24 @@ import type {
 import { zcodeHeadlessLaunch } from '../launch/zcode-headless-launch'
 import { zcodeDesktopEnvKeys } from '../launch/zcode-structured-launch-resolution'
 import {
+  filterZcodeEntitledRules,
   pushZcodeAccountConfig,
-  readZcodeBuiltinTable
+  readZcodeBuiltinAccountRules,
+  readZcodeBuiltinProviderNames,
+  readZcodeBuiltinTable,
+  zcodeMirroredPlanModels
 } from '../credentials/zcode-account-config-push'
-import type { ZcodeChatCredentials } from '../credentials/zcode-chat-credentials'
+import {
+  resolveZcodeProviderCredentials,
+  type ZcodeFamilyAskAnswers
+} from '../credentials/zcode-family-credentials'
+import { readZcodePersonalProviderNames } from '../credentials/zcode-personal-provider-names'
+import { answerZcodeBootAsk } from '../zcode-boot-ask-answer'
+import { resolveZcodeDesktopFamilyGate } from '../../desktop/zcode-desktop-entitlement'
+import {
+  zcodeAccountProviderOfPlain,
+  type ZcodeChatCredentials
+} from '../credentials/zcode-chat-credentials'
 import {
   readRecord,
   readString,
@@ -44,7 +58,7 @@ export type ZcodeModelCatalogProbeDeps = {
 async function zcodeCatalogLaunch(
   environment: NodeJS.ProcessEnv,
   deps: ZcodeModelCatalogProbeDeps
-): Promise<{ command: string; args: string[]; env: Record<string, string> }> {
+): ReturnType<typeof zcodeHeadlessLaunch> {
   return zcodeHeadlessLaunch(environment, {
     ...(deps.resolveCommandSettings ? { commandSettings: deps.resolveCommandSettings() } : {}),
     ...(deps.resolveLaunchArgs ? { launchArgs: await deps.resolveLaunchArgs() } : {})
@@ -91,6 +105,9 @@ export function createZcodeModelCatalogProbe(
         const earlyAsks: ZcodeAppServerServerRequest[] = []
         let answer: ((request: ZcodeAppServerServerRequest) => void) | null = null
         let declaredModels: readonly { providerId: string; modelId: string }[] = []
+        // Resolved before the first ask replays: the per-family header answers need the entitled
+        // providers' own keys, and the push needs the gate's entitled rules.
+        const familyGate = await resolveZcodeDesktopFamilyGate()
         const connection = await spawnZcodeAppServerConnection(
           {
             command: launch.command,
@@ -104,10 +121,36 @@ export function createZcodeModelCatalogProbe(
           {
             onServerRequest: (request) => (answer ? answer(request) : earlyAsks.push(request))
           }
-        )
+        ).catch(async (error: unknown) => {
+          // A spawn that never produced a child still owns the mount-at-launch it resolved.
+          await launch.release?.().catch(() => undefined)
+          throw error
+        })
         try {
           const chatCredentials = await deps.resolveChatCredentials()
-          answer = (request) => answerProbeAsk(connection, request, chatCredentials)
+          const probeTable = readZcodeBuiltinTable(
+            launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
+          )
+          const providerNames = new Map([
+            ...(await readZcodePersonalProviderNames(
+              launch.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ?? null
+            )),
+            ...(probeTable ? readZcodeBuiltinProviderNames(probeTable) : new Map<string, string>())
+          ])
+          const entitledRules = filterZcodeEntitledRules(
+            probeTable ? readZcodeBuiltinAccountRules(probeTable) : [],
+            familyGate,
+            chatCredentials?.providerId ?? null
+          )
+          const familyAnswers = {
+            providerCredentials: await resolveZcodeProviderCredentials({
+              credentials: chatCredentials,
+              rules: entitledRules
+            }),
+            entitledProviderIds: entitledRules.map((rule) => rule.providerId)
+          }
+          const servableProviderIds = familyAnswers.providerCredentials.map((row) => row.providerId)
+          answer = (request) => answerProbeAsk(connection, request, chatCredentials, familyAnswers)
           for (const request of earlyAsks.splice(0)) {
             answer(request)
           }
@@ -117,6 +160,7 @@ export function createZcodeModelCatalogProbe(
           // parking the whole budget on a fixed wait (a listing must land while pickers wait).
           const deadline = Date.now() + AGENT_MODEL_CATALOG_PROBE_TIMEOUT_MS
           let subscription: { snapshot?: unknown } | null = null
+          let createdSettings: Record<string, unknown> | null = null
           let lastError: unknown = new Error('zcode catalog probe gave up before opening a session')
           while (Date.now() < deadline) {
             signal?.throwIfAborted()
@@ -127,13 +171,13 @@ export function createZcodeModelCatalogProbe(
               onReply: () => signal?.throwIfAborted()
             })
             try {
-              const table = readZcodeBuiltinTable(
-                launch.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null
-              )
+              // The memoized table read serves the loop's retries unchanged (one boot table).
               const push = await pushZcodeAccountConfig(
                 connection,
-                table,
+                probeTable,
                 chatCredentials,
+                familyGate,
+                servableProviderIds,
                 Math.max(1, deadline - Date.now())
               )
               // A refused push leaves only third-party models; advertising account ids the
@@ -144,8 +188,9 @@ export function createZcodeModelCatalogProbe(
                 push.pushed ||
                 push.refusedStandaloneAccount ||
                 push.refusedUnsupported ||
-                table === null ||
-                chatCredentials === null
+                probeTable === null ||
+                servableProviderIds.length === 0 ||
+                (chatCredentials === null && familyGate === null)
               if (!pushSettled) {
                 throw new Error('zcode account push did not land yet')
               }
@@ -156,12 +201,18 @@ export function createZcodeModelCatalogProbe(
                 'session/create',
                 { workspace: { workspacePath: workspace, workspaceKey: workspace } },
                 timeout()
-              )) as { session?: unknown } | null
+              )) as { session?: unknown; settings?: unknown } | null
               const providerSessionId = readString(
                 readRecord(readRecord(created)?.session)?.sessionId
               )
               if (!providerSessionId) {
                 throw new Error('zcode catalog probe opened no session')
+              }
+              // The create reply is the registry's full read-back surface (the reference's
+              // dialect §8 surface): the subscribe snapshot scopes to the live selection.
+              const replySettings = readRecord(readRecord(created)?.settings)
+              if (replySettings) {
+                createdSettings = replySettings
               }
               // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
               subscription = (await connection.request(
@@ -187,34 +238,57 @@ export function createZcodeModelCatalogProbe(
             throw lastError
           }
           assertStructuredAgentResolutionCurrent(runOperation)
-          const settings = readRecord(readRecord(subscription?.snapshot)?.settings)
-          const model = readRecord(settings?.model)
-          // The backend's available names only the live selection; the push's declared ids are
-          // the plan's real menu, and the snapshot's thought level menu covers their efforts.
-          const thought = readRecord(settings?.thoughtLevel)
+          // The create reply carries the registry's full menu; the snapshot only backs it up.
+          const snapSettings = readRecord(readRecord(subscription?.snapshot)?.settings)
+          const settings = createdSettings ?? snapSettings ?? {}
+          const model = readRecord(settings.model) ?? readRecord(snapSettings?.model)
+          // The push's declared ids join the rows the reply lists, and the thought level menu
+          // covers their efforts. With no host push (the Desktop-login route) the table's own
+          // account catalog mirrors in — the session-side mirror's probe twin: the runtime
+          // materializes its own account provider on the first setModel, so the plan rows stay
+          // selectable without a host push.
+          const thought =
+            readRecord(settings.thoughtLevel) ?? readRecord(snapSettings?.thoughtLevel)
           const levelChoices = readZcodeLevelChoices(thought?.available)
+          const current = readRecord(model?.current)
+          // `settings.model.current` carries providerId/modelId directly (no `ref` wrapper).
+          const currentProviderId = readString(current?.providerId)
+          const currentModelId = readString(current?.modelId)
+          const accountProviderId = currentProviderId
+            ? zcodeAccountProviderOfPlain(currentProviderId)
+            : null
+          const mirroredDeclared =
+            declaredModels.length === 0 && probeTable !== null && currentProviderId
+              ? zcodeMirroredPlanModels(probeTable, currentProviderId)
+              : []
           const models = readZcodeCatalogModelRows(model?.available, model?.current, {
-            declaredModels,
-            fallbackLevels: levelChoices
+            declaredModels: declaredModels.length > 0 ? declaredModels : mirroredDeclared,
+            fallbackLevels: levelChoices,
+            providerNames
           })
           if (models.length === 0) {
             throw new AgentModelCatalogUnavailableError({ reason: 'notSignedIn' })
           }
-          const current = readRecord(model?.current)
-          // `settings.model.current` carries providerId/modelId directly (no `ref` wrapper).
           const currentId =
-            readString(current?.providerId) && readString(current?.modelId)
-              ? `${readString(current?.providerId)}/${readString(current?.modelId)}`
+            currentProviderId && currentModelId
+              ? `${currentProviderId}/${currentModelId}`
               : undefined
+          // The plan row is the account spelling of the same model (the reference front.go
+          // binding): the launch binds through the account provider, which the runtime
+          // materializes from its own sign-in.
+          const configuredId =
+            accountProviderId && currentModelId
+              ? `${accountProviderId}/${currentModelId}`
+              : currentId
           const currentEffort = readString(readRecord(current?.options)?.reasoningLevel)
           return {
             models,
             origin: 'probe',
             complete: true,
-            ...(currentId
+            ...(configuredId
               ? {
                   configured: {
-                    model: currentId,
+                    model: configuredId,
                     ...(currentEffort ? { effort: currentEffort } : {})
                   }
                 }
@@ -227,6 +301,7 @@ export function createZcodeModelCatalogProbe(
           throw error
         } finally {
           await connection.close().catch(() => false)
+          await launch.release?.().catch(() => undefined)
         }
       }
     }
@@ -238,33 +313,14 @@ export function createZcodeModelCatalogProbe(
     )
 }
 
-/** The asks a booting backend sends before it can list anything. */
-function answerProbeAsk(
+/** The asks a booting backend sends before it can list anything. Exported for the settlement contract drive (plan 04-06). */
+export function answerProbeAsk(
   connection: ZcodeAppServerConnection,
   request: ZcodeAppServerServerRequest,
-  chatCredentials: ZcodeChatCredentials | null
+  chatCredentials: ZcodeChatCredentials | null,
+  familyAnswers?: ZcodeFamilyAskAnswers
 ): void {
-  if (request.method === 'session/requestRuntimePreferences') {
-    connection.respond(request.id, {
-      nativeSearchEnhancementsEnabled: false,
-      memoryEnabled: false,
-      askUserQuestionAutoResolutionEnabled: false
-    })
-    return
-  }
-  if (request.method === 'interaction/requestProviderRuntimeHeaders') {
-    const credentials = chatCredentials
-    if (credentials) {
-      connection.respond(request.id, {
-        headersApplied: true,
-        requestAuth: { apiKey: credentials.apiKey }
-      })
-    } else {
-      connection.respondWithError(request.id, -32000, 'no coding plan key is available to Orca')
-    }
-    return
-  }
-  connection.respondWithError(request.id, -32601, `Orca does not answer ${request.method}`)
+  answerZcodeBootAsk(connection, request, chatCredentials, familyAnswers)
 }
 
 function wait(ms: number, signal: AbortSignal | undefined): Promise<void> {

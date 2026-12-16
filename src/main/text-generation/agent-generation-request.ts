@@ -20,7 +20,10 @@ import { openCodeVariantRetryPlan } from '../../shared/text-generation/launch/op
 import { cursorUnsupportedTrustRetryPlan } from './failures/cursor-unsupported-trust-retry'
 import { copilotUnavailableModelRetryPlan } from './failures/copilot-unavailable-model-retry'
 import { codexUnavailableModelRetryPlan } from './failures/codex-unavailable-model-retry'
-import { runLocalPlanForAgent } from './execution/source-control-local-generation'
+import {
+  runLocalPlanForAgent,
+  runZcodeNativeTextTask
+} from './execution/source-control-local-generation'
 import { SOURCE_CONTROL_GENERATION_TIMEOUT_MS } from './execution/source-control-generation-limits'
 import { managedGenerationBinary } from './execution/managed-generation-binary'
 import { runCancelableLocalGeneration } from './execution/source-control-generation-lanes'
@@ -105,32 +108,39 @@ export async function runGenerationRequest(input: {
   const launch = (
     plan: CommitMessagePlan<GenerationArgument>
   ): Promise<InternalTextGenerationResult> =>
-    input.target.kind === 'remote'
-      ? runRemoteSourceControlPlan({
-          plan: plainPlan(plan),
+    input.params.agentId === 'zcode'
+      ? runZcodeNativeTextTask({
+          plan,
           target: input.target,
-          operation: input.operation
+          operation: input.operation,
+          ...(input.shouldExecute ? { shouldExecute: input.shouldExecute } : {})
         })
-      : plan.openCodeTask
-        ? runOpenCodeTextTask({
+      : input.target.kind === 'remote'
+        ? runRemoteSourceControlPlan({
             plan: plainPlan(plan),
             target: input.target,
-            operation: input.operation,
-            spawnAgent: input.spawnAgent,
-            shouldExecute: input.shouldExecute,
-            ...(remainingTimeoutMs !== undefined ? { timeoutMs: remainingTimeoutMs } : {}),
-            legacyVariantFlag:
-              input.params.agentId === 'opencode' && input.operation !== 'jira-issue-summary'
+            operation: input.operation
           })
-        : runLocalPlanForAgent({
-            agentId: input.params.agentId,
-            plan,
-            target: input.target,
-            operation: input.operation,
-            spawnAgent: input.spawnAgent,
-            shouldExecute: input.shouldExecute,
-            ...(remainingTimeoutMs !== undefined ? { timeoutMs: remainingTimeoutMs } : {})
-          })
+        : plan.openCodeTask
+          ? runOpenCodeTextTask({
+              plan: plainPlan(plan),
+              target: input.target,
+              operation: input.operation,
+              spawnAgent: input.spawnAgent,
+              shouldExecute: input.shouldExecute,
+              ...(remainingTimeoutMs !== undefined ? { timeoutMs: remainingTimeoutMs } : {}),
+              legacyVariantFlag:
+                input.params.agentId === 'opencode' && input.operation !== 'jira-issue-summary'
+            })
+          : runLocalPlanForAgent({
+              agentId: input.params.agentId,
+              plan,
+              target: input.target,
+              operation: input.operation,
+              spawnAgent: input.spawnAgent,
+              shouldExecute: input.shouldExecute,
+              ...(remainingTimeoutMs !== undefined ? { timeoutMs: remainingTimeoutMs } : {})
+            })
   const execute = (
     plan: CommitMessagePlan<GenerationArgument>
   ): Promise<InternalTextGenerationResult> =>

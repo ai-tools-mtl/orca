@@ -21,8 +21,8 @@ export function isZcodeCliSetupVisible(args: {
 export const getZcodeCliSetupSearchEntry = createLocalizedCatalog((): SettingsSearchEntry => ({
   title: translate('auto.components.settings.ZcodeCliSetupSection.title', 'Use GLM with ZCode'),
   description: translate(
-    'auto.components.settings.ZcodeCliSetupSection.description',
-    'Sign in to ZCode to use GLM. The quota key only tracks usage.'
+    'auto.components.settings.ZcodeCliSetupSection.search.description',
+    'Sign in to use GLM as a coding agent. The quota API key above only monitors usage; ZCode owns its own sign-in and model selection.'
   ),
   keywords: [
     ...translateSearchKeyword('auto.components.settings.appearance.search.zcode', 'zcode'),

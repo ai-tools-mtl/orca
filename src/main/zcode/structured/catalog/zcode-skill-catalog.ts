@@ -1,8 +1,11 @@
 import type { AgentSessionSlashCommand } from '../../../../shared/agent-session/agent-session-wire'
 import type { ZcodeAppServerConnection } from '../../../zcode/app-server/zcode-app-server-connection-types'
+import { mergeZcodeCatalogWithHostCommands } from './zcode-command-sources'
 
 // zcode's `skills/referenceCatalog` lists the workspace's non-bundled skills — the `/` menu's
 // provider entries. The same request answers per-session (live child) and workspace-wide (at rest).
+// The published rows merge the host-side enumeration for the sources the C6 run of record showed
+// the answer does not list (08-05), so both consumers publish merged rows through this one seam.
 
 export const ZCODE_SKILL_CATALOG_METHOD = 'skills/referenceCatalog'
 
@@ -19,13 +22,13 @@ type ZcodeSkillEntry = {
   scope?: unknown
 }
 
-/** Request the catalog over one connection; an unsupported method throws through. */
+/** Request the catalog over one connection and merge the host-side enumeration beside its answer; an unsupported method throws through. */
 export async function requestZcodeSkillCatalog(
   connection: ZcodeAppServerConnection,
   request: ZcodeSkillCatalogRequest,
   timeoutMs: number | null,
   onReply?: () => void
-): Promise<AgentSessionSlashCommand[] | null> {
+): Promise<AgentSessionSlashCommand[]> {
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: zcode app-server frames and provider responses own these payload shapes.
   const result = (await connection.request(
     ZCODE_SKILL_CATALOG_METHOD,
@@ -35,7 +38,12 @@ export async function requestZcodeSkillCatalog(
     },
     { timeoutMs, ...(onReply ? { onReply } : {}) }
   )) as { skills?: unknown } | null
-  return readZcodeSkillCommands(result)
+  // The merge rides the workspace path both call forms already carry (08-05): runtime rows first,
+  // host rows beside them — the at-rest scan and the per-session probe publish it unchanged.
+  return mergeZcodeCatalogWithHostCommands(
+    readZcodeSkillCommands(result),
+    request.workspace.workspacePath
+  )
 }
 
 /** Map the catalog answer to slash-menu rows; null when the answer carries no skill list. */

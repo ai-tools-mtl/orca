@@ -5,10 +5,10 @@ import type {
   CommitMessageModel,
   ThinkingLevel
 } from './commit-message-agent-spec'
+import { COPILOT_HOSTED_MODELS } from './commit-message-copilot-models'
 
 type SecondaryAgentSpecDeps = {
   BASIC_THINKING_LEVELS: ThinkingLevel[]
-  OPENAI_THINKING_LEVELS: ThinkingLevel[]
   parseCursorModels: (stdout: string) => CommitMessageModel[]
   parseAntigravityModels: (stdout: string) => CommitMessageModel[]
   parseLineModels: (stdout: string) => CommitMessageModel[]
@@ -16,7 +16,6 @@ type SecondaryAgentSpecDeps = {
 
 export function buildSecondaryCommitMessageAgentSpecs({
   BASIC_THINKING_LEVELS,
-  OPENAI_THINKING_LEVELS,
   parseCursorModels,
   parseAntigravityModels,
   parseLineModels
@@ -156,6 +155,22 @@ export function buildSecondaryCommitMessageAgentSpecs({
       models: [{ id: 'default', label: 'Config default' }],
       defaultModelId: 'default'
     },
+    zcode: {
+      id: 'zcode',
+      modelFlag: [],
+      effortFlag: [],
+      label: 'ZCode',
+      binary: 'zcode',
+      // The native text-task arm serves every zcode generation (never a CLI spawn); stdin
+      // delivery only gives planning a prompt carrier without an argv budget, so the argv
+      // shape below is never executed.
+      promptDelivery: 'stdin',
+      buildArgs: () => [],
+      modelSource: 'static',
+      // The task runs the runtime's own current model selection; no model id is invented here.
+      models: [{ id: 'default', label: 'Runtime default' }],
+      defaultModelId: 'default'
+    },
     copilot: {
       id: 'copilot',
       modelFlag: [{ aliases: ['--model'] }],
@@ -183,80 +198,7 @@ export function buildSecondaryCommitMessageAgentSpecs({
       ],
       modelSource: 'static',
       // Copilot filters the picker by account/org policy; retain the full hosted catalog for permitted selections.
-      models: [
-        { id: 'auto', label: 'Auto' },
-        {
-          id: 'claude-haiku-4.5',
-          label: 'Claude Haiku 4.5'
-        },
-        {
-          id: 'claude-sonnet-4.5',
-          label: 'Claude Sonnet 4.5'
-        },
-        {
-          id: 'claude-sonnet-4.6',
-          label: 'Claude Sonnet 4.6'
-        },
-        { id: 'claude-opus-4.5', label: 'Claude Opus 4.5' },
-        {
-          id: 'claude-opus-4.6',
-          label: 'Claude Opus 4.6'
-        },
-        {
-          id: 'claude-opus-4.6-fast',
-          label: 'Claude Opus 4.6 Fast'
-        },
-        {
-          id: 'claude-opus-4.7',
-          label: 'Claude Opus 4.7'
-        },
-        {
-          id: 'gpt-4.1',
-          label: 'GPT-4.1'
-        },
-        {
-          id: 'gpt-5-mini',
-          label: 'GPT-5 Mini',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        },
-        {
-          id: 'gpt-5.2',
-          label: 'GPT-5.2',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        },
-        {
-          id: 'gpt-5.2-codex',
-          label: 'GPT-5.2 Codex',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        },
-        {
-          id: 'gpt-5.3-codex',
-          label: 'GPT-5.3 Codex',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        },
-        {
-          id: 'gpt-5.4',
-          label: 'GPT-5.4',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        },
-        {
-          id: 'gpt-5.4-mini',
-          label: 'GPT-5.4 Mini',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        },
-        {
-          id: 'gpt-5.5',
-          label: 'GPT-5.5',
-          thinkingLevels: OPENAI_THINKING_LEVELS,
-          defaultThinkingLevel: 'low'
-        }
-      ],
+      models: COPILOT_HOSTED_MODELS,
       // Plans hide models they do not offer; Auto runs on any plan.
       defaultModelId: 'auto'
     },

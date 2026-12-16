@@ -69,7 +69,7 @@ export type ProviderTimelineTurnVerdict =
   | { kind: 'resolved'; item: ProviderTimelineWrittenItem }
   | { kind: 'dropped'; reason: 'turn-settled'; turnItemId: string }
   | { kind: 'dropped'; reason: 'request-pending' }
-  | { kind: 'dropped' }
+  | { kind: 'dropped'; heldItemId?: string }
 
 export type ProviderTimelineSettlementResolution =
   | {

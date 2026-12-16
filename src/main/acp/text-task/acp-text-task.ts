@@ -70,6 +70,10 @@ export class AcpTextTasks {
     parent: AbortSignal,
     observeRoot: (connection: AcpStructuredConnection) => void
   ): Promise<string | null> {
+    // ACP/grok tasks are chat-naming only; a generation dispatch names a home-free native arm.
+    if (input.textTaskOperation || !input.accountHome) {
+      return null
+    }
     const { spec } = this.deps
     const taskPrompt = conversationNameTaskPrompt(input.prompt)
     // The naming turn runs no command, including one quoted in the first request.
@@ -135,9 +139,7 @@ export class AcpTextTasks {
         return null
       }
       cwd = await mkdtemp(join(tmpdir(), 'orca-chat-name-'))
-      if (spec.agent === 'grok') {
-        cwd = await realpath(cwd)
-      }
+      cwd = spec.agent === 'grok' ? await realpath(cwd) : cwd
       checkCurrent()
       const failed = new AbortController()
       const taskSignal = AbortSignal.any([signal, failed.signal])

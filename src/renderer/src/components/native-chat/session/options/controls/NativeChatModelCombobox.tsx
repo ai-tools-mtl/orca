@@ -12,7 +12,7 @@ import type {
   SessionOptionSelectChoice
 } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
 import { nativeChatSessionChoiceLabel } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
-import { nativeChatModelDuplicateNameDetails } from '../../../../../../../shared/native-chat/input/session-options/native-chat-model-duplicate-names'
+import { nativeChatModelRowDetails } from '../../../../../../../shared/native-chat/input/session-options/native-chat-model-row-details'
 import {
   nativeChatModelSearchIndex,
   nativeChatModelSearchMatcher,
@@ -21,6 +21,10 @@ import {
 import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
 import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
 import { modelPickerSections } from '../../../../../../../shared/agent-session/options/model-catalog/legacy-agent-models'
+import {
+  MODEL_PROVIDER_GROUP_LABELS,
+  modelProviderGroups
+} from '../../../../../../../shared/agent-session/options/view/model-provider-groups'
 import { AgentPickerModelRow } from '../../../../agent/AgentPickerModelRow'
 import { AgentPickerLegacyModelsToggle } from '../../../../agent/AgentPickerLegacyModelsToggle'
 import { useLegacyModelsExpanded } from '../../../../agent/use-legacy-models-expanded'
@@ -88,12 +92,13 @@ export function NativeChatModelCombobox({
     expanded: legacyExpanded
   })
   const listedModelIds = useMemo(() => new Set(choices.map((choice) => choice.value)), [choices])
+  const modelGroups = modelProviderGroups(sections.rows)
   // A model the CLI already lists is pickable, whatever the list says it needs.
   const promptMatch = useMemo(
     () => resolveModelCliUpdatePrompt(cliUpdate, listedModelIds, query),
     [cliUpdate, listedModelIds, query]
   )
-  const duplicateDetails = nativeChatModelDuplicateNameDetails(
+  const rowDetails = nativeChatModelRowDetails(
     [...sections.rows, ...(sections.legacy?.rows ?? [])],
     (choice) => nativeChatSessionChoiceLabel(choice, say)
   )
@@ -105,7 +110,7 @@ export function NativeChatModelCombobox({
         key={choice.value}
         value={choice.value}
         label={label}
-        detail={duplicateDetails.get(choice.value)}
+        detail={rowDetails.get(choice.value)}
         legacy={Boolean(searching && choice.legacy)}
         current={current}
         disabled={readOnly}
@@ -166,19 +171,24 @@ export function NativeChatModelCombobox({
             <NativeChatModelCliUpdatePrompt match={promptMatch} cliUpdate={cliUpdate} />
           ) : null}
           <NativeChatSessionOptionWriteGroup busy={busy}>
+            {modelGroups ? (
+              modelGroups.map((group) => (
+                <CommandGroup key={group.group} heading={MODEL_PROVIDER_GROUP_LABELS[group.group]}>
+                  {group.rows.map(renderChoice)}
+                </CommandGroup>
+              ))
+            ) : (
+              <CommandGroup>{sections.rows.map(renderChoice)}</CommandGroup>
+            )}
             <CommandGroup>
-              {/* One keyed array, so a row moving between sections keeps its highlight. */}
-              {[
-                ...sections.rows.map(renderChoice),
-                ...(sections.legacy?.rows ?? []).map(renderChoice),
-                <AgentPickerLegacyModelsToggle
-                  key="legacy-toggle"
-                  total={sections.legacy?.count ?? 0}
-                  expanded={legacyExpanded}
-                  selection="palette"
-                  onToggle={toggleLegacy}
-                />
-              ]}
+              {(sections.legacy?.rows ?? []).map(renderChoice)}
+              <AgentPickerLegacyModelsToggle
+                key="legacy-toggle"
+                total={sections.legacy?.count ?? 0}
+                expanded={legacyExpanded}
+                selection="palette"
+                onToggle={toggleLegacy}
+              />
             </CommandGroup>
           </NativeChatSessionOptionWriteGroup>
         </CommandList>

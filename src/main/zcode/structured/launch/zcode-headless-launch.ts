@@ -8,10 +8,8 @@ import {
   zcodeBundledLaunch,
   zcodeProviderEnv
 } from './zcode-runtime-resolution'
-import {
-  ZCODE_APP_SERVER_ARGS,
-  ZCODE_INHERITED_ENV_KEEP
-} from './zcode-structured-launch-resolution'
+import { ZCODE_APP_SERVER_ARGS } from './zcode-structured-launch-resolution'
+import { zcodeChildAllowlistedEnv } from './zcode-child-environment'
 import { zcodeStructuredLaunchArgs } from './zcode-structured-launch-args'
 
 // The zcode launch a headless operation (catalog probe, conversation fork) runs: the same
@@ -21,6 +19,8 @@ export type ZcodeHeadlessLaunch = {
   command: string
   args: string[]
   env: Record<string, string>
+  /** A packed-AppImage mount-at-launch's release; consumers invoke it in their teardown finally. */
+  release?: () => Promise<boolean>
 }
 
 export async function zcodeHeadlessLaunch(
@@ -51,14 +51,10 @@ export async function zcodeHeadlessLaunch(
       providerEnv.ZCODE_APP_VERSION = version
     }
   }
-  // A desktop parent's ZCODE_* variables flip the backend out of the protocol this speaks;
-  // the keep list matches the chat launch's so every backend sees the same secrets.
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(environment)) {
-    if (value !== undefined && !(key.startsWith('ZCODE_') && !ZCODE_INHERITED_ENV_KEEP.has(key))) {
-      env[key] = value
-    }
-  }
+  // The closed allowlist matches the chat launch's keep set: ambient parent secrets and proxy
+  // state scrub by construction; the settings-derived proxy overlay and the launch-provided
+  // names (the throwaway ZCODE_HOME a disposable backend pins) pass.
+  const env = zcodeChildAllowlistedEnv(environment)
   return {
     command: bundled?.command ?? resolved!.command,
     args: [
@@ -66,6 +62,7 @@ export async function zcodeHeadlessLaunch(
       ...configuredArgs,
       ...ZCODE_APP_SERVER_ARGS
     ],
-    env: { ...env, ...bundled?.env, ...providerEnv }
+    env: { ...env, ...bundled?.env, ...providerEnv },
+    ...(bundled?.release ? { release: bundled.release } : {})
   }
 }

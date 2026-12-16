@@ -218,7 +218,7 @@ const matchRanges = (text: string, pattern: RegExp | null): MatchRange[] =>
       }))
     : []
 
-/** One agent's results that share a visible name (one model from two providers) show their source. */
+/** Every result names its provider; rows without one show their source only when names collide. */
 function duplicateResultDetails(
   results: readonly AgentPickerSetup[],
   t: Translate
@@ -230,18 +230,23 @@ function duplicateResultDetails(
     counts.set(key(setup), (counts.get(key(setup)) ?? 0) + 1)
   }
   return new Map(
-    results
-      .filter((setup) => (counts.get(key(setup)) ?? 0) > 1)
-      .map((setup) => {
-        const rawDescription = setup.model.description?.trim()
-        const description =
-          setup.entry.agent === 'claude'
-            ? translateClaudeBuiltinModelDescription(setup.model.id, rawDescription, t)
-            : setup.entry.agent === 'grok'
-              ? translateGrokBuiltinModelDescription(setup.model.id, rawDescription, t)
-              : rawDescription
-        return [setup, description || setup.model.id]
-      })
+    results.flatMap((setup) => {
+      const provider = setup.model.provider?.trim()
+      if (provider) {
+        return [[setup, provider] as const]
+      }
+      if ((counts.get(key(setup)) ?? 0) <= 1) {
+        return []
+      }
+      const rawDescription = setup.model.description?.trim()
+      const description =
+        setup.entry.agent === 'claude'
+          ? translateClaudeBuiltinModelDescription(setup.model.id, rawDescription, t)
+          : setup.entry.agent === 'grok'
+            ? translateGrokBuiltinModelDescription(setup.model.id, rawDescription, t)
+            : rawDescription
+      return [[setup, description || setup.model.id] as const]
+    })
   )
 }
 

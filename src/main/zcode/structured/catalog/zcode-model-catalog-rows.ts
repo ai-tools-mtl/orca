@@ -7,6 +7,20 @@ export type ZcodeCatalogModelRows = {
   declaredModels: readonly { providerId: string; modelId: string }[]
   /** The snapshot's own thought-level menu, covering declared models it carries no details for. */
   fallbackLevels: readonly { value: string; label: string }[]
+  /** Friendly names from the personal provider config, shown before the bare provider ids. */
+  providerNames?: ReadonlyMap<string, string>
+}
+
+/** The picker group a zcode provider belongs to: account rules, plain builtins, personal providers.
+ *  A personal provider carries a friendly name in the personal config; the plain builtins don't. */
+export function zcodeProviderGroup(
+  providerId: string,
+  providerNames?: ReadonlyMap<string, string>
+): 'coding-plan' | 'api' | 'personal' {
+  if (providerId.startsWith('account:')) {
+    return 'coding-plan'
+  }
+  return providerNames?.has(providerId) ? 'personal' : 'api'
 }
 
 /** The listing rows a snapshot's `settings.model.available` carries, with the account default marked. */
@@ -29,7 +43,8 @@ export function readZcodeCatalogModelRows(
     }
     const id = `${providerId}/${modelId}`
     const reasoning = readRecord(record?.reasoning)
-    const providerLabel = readString(record?.providerLabel)
+    const providerLabel =
+      readString(record?.providerLabel) ?? declared.providerNames?.get(providerId)
     const defaultLevel = readString(reasoning?.defaultLevel)
     const efforts = readZcodeLevelChoices(reasoning?.levels)
     return [
@@ -37,6 +52,8 @@ export function readZcodeCatalogModelRows(
         id,
         label: readString(record?.label) ?? modelId,
         ...(providerLabel ? { description: providerLabel } : {}),
+        provider: providerLabel ?? providerId,
+        providerGroup: zcodeProviderGroup(providerId, declared.providerNames),
         isDefault: providerId === currentProvider && modelId === currentModel,
         ...(defaultLevel ? { declaredDefaultEffort: defaultLevel } : {}),
         efforts
@@ -52,11 +69,36 @@ export function readZcodeCatalogModelRows(
     rows.push({
       id,
       label: declaredModel.modelId,
+      provider: declared.providerNames?.get(declaredModel.providerId) ?? declaredModel.providerId,
+      providerGroup: 'coding-plan',
       isDefault: false,
       efforts: [...declared.fallbackLevels]
     })
   }
   return rows
+}
+
+/**
+ * The provider-scoped catalog merge (row 18, RESL-08; acpfront/catalogrefresh.go semantics):
+ * a reply scoped to one provider merges by provider id — a still-valid entry keeps its place,
+ * an entry it explicitly marks unavailable is removed, newly named ids join at the tail. Pure:
+ * same inputs, same output; the inputs are never mutated.
+ */
+export function mergeZcodeCatalogModelRows(
+  current: readonly { providerId: string; modelId: string }[],
+  reply: { providerId: string; modelIds: readonly string[]; unavailableModelIds: readonly string[] }
+): { providerId: string; modelId: string }[] {
+  const unavailable = new Set(reply.unavailableModelIds)
+  const kept = current.filter(
+    (row) => row.providerId !== reply.providerId || !unavailable.has(row.modelId)
+  )
+  const known = new Set(kept.map((row) => `${row.providerId}/${row.modelId}`))
+  const joined = reply.modelIds
+    .filter((modelId) => !unavailable.has(modelId))
+    .flatMap((modelId) =>
+      known.has(`${reply.providerId}/${modelId}`) ? [] : [{ providerId: reply.providerId, modelId }]
+    )
+  return [...kept, ...joined]
 }
 
 /** The `{value, label}` effort menu a `reasoning.levels` or `thoughtLevel.available` block carries. */
